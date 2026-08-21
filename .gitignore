@@ -88,6 +88,11 @@ mypy_*.log
 .mypy_*.txt
 nul
 
+# Diagnostic session artifacts (regenerable via Диагностика.py)
+ДИАГНОСТИКА_ОТЧЁТ.json
+ДИАГНОСТИКА_ОТЧЁТ.txt
+APP/.last_run
+
 # Rehearsal / old-archive artifacts
 .rehearsal_diag.zip
 Старое/
