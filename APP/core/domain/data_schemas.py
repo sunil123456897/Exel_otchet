@@ -63,30 +63,17 @@ class FinancialRowSchema(BaseModel):
     def to_decimal(cls, v: object) -> Decimal:
         if v is None or v == "":
             return Decimal("0.00")
+        if isinstance(v, bool):
+            return Decimal("0.00")
         if isinstance(v, Decimal):
             return v
-        try:
-            # Handle string with comma, spaces, etc.
-            s = str(v).replace(" ", "").replace(",", ".")
-            # Remove any non-numeric characters except . and -
-            s_clean = "".join(c for c in s if c.isdigit() or c in ".-")
-            if not s_clean or s_clean == "-":
-                # Unparseable non-empty value (e.g. a text like "high").
-                # Previously this branch returned the raw value, leaking a
-                # str into Decimal-typed fields and breaking the type
-                # contract. Downstream parsers (to_decimal_percent) already
-                # coerce any input to Decimal, so returning 0 here is safe
-                # and keeps the field type honest.
+        if isinstance(v, (int, float)):
+            if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
                 return Decimal("0.00")
-            # Sanitize: remove extra dots/minus signs to avoid invalid Decimal
-            parts = s_clean.split(".")
-            if len(parts) > 2:
-                s_clean = parts[0] + "." + "".join(parts[1:])
-            if s_clean.count("-") > 1:
-                s_clean = ("-" if s_clean.startswith("-") else "") + s_clean.replace("-", "")
-            return Decimal(s_clean)
-        except (ValueError, TypeError, ArithmeticError):
-            # Never return the raw value: that violated the Decimal contract
-            # for typed fields. Log callers can still recover the original
-            # from the source row if needed.
+            return Decimal(str(v))
+        try:
+            from core.domain.utils_helpers import to_decimal as parse_dec
+
+            return parse_dec(v)
+        except Exception:
             return Decimal("0.00")

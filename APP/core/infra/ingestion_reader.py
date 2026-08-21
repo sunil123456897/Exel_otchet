@@ -222,21 +222,17 @@ class CalamineReader:
         self.markers = markers
         self.aliases = aliases
         self.drive_letters = tuple(d.upper() for d in drive_letters)
-        self._canonical_order = [
-            key for key in _PREFERRED_HEADER_ORDER if key in markers
-        ] + [key for key in markers if key not in _PREFERRED_HEADER_ORDER]
+        self._canonical_order = [key for key in _PREFERRED_HEADER_ORDER if key in markers] + [
+            key for key in markers if key not in _PREFERRED_HEADER_ORDER
+        ]
         required_strict_keys = set(_STRICT_TEMPLATE_ORDER) - _STRICT_OPTIONAL_KEYS
         self._strict_template_enabled = required_strict_keys.issubset(set(markers))
         self._normalized_markers = {
-            key: [
-                _normalize_header_text(v)
-                for v in (val if isinstance(val, list) else [val])
-            ]
+            key: [_normalize_header_text(v) for v in (val if isinstance(val, list) else [val])]
             for key, val in markers.items()
         }
         self._normalized_aliases = {
-            key: [_normalize_header_text(v) for v in values]
-            for key, values in aliases.items()
+            key: [_normalize_header_text(v) for v in values] for key, values in aliases.items()
         }
         self._header_search_terms = []
         for key in self.markers:
@@ -322,9 +318,7 @@ class CalamineReader:
         alias_only_headers = []
         for idx, key in sorted(mapped_by_index.items()):
             header_value = normalized_headers[idx]
-            if self._matches_any_header_token(
-                header_value, self._normalized_markers.get(key, [])
-            ):
+            if self._matches_any_header_token(header_value, self._normalized_markers.get(key, [])):
                 continue
             alias_match = next(
                 (
@@ -395,13 +389,10 @@ class CalamineReader:
         mapped_by_index: Dict[int, str],
     ) -> bool:
         normalized_header = _normalize_header_text(header)
-        return (
-            normalized_header in _STRICT_HELPER_HEADERS
-            or self._is_boris_second_percent_header(
-                idx,
-                normalized_header,
-                mapped_by_index,
-            )
+        return normalized_header in _STRICT_HELPER_HEADERS or self._is_boris_second_percent_header(
+            idx,
+            normalized_header,
+            mapped_by_index,
         )
 
     def _find_header_index(
@@ -429,9 +420,7 @@ class CalamineReader:
         alias_lowers: List[str],
         key: str,
     ) -> Optional[int]:
-        found_idx = self._find_header_index(
-            header_values, alias_lowers, key, exact=True
-        )
+        found_idx = self._find_header_index(header_values, alias_lowers, key, exact=True)
         if found_idx is not None:
             return found_idx
 
@@ -442,9 +431,7 @@ class CalamineReader:
                 if self._should_skip_currency_amount_match(key, value):
                     continue
                 if alias in value or (
-                    key == "broker1"
-                    and value == "посредник"
-                    and "посредник 2" not in value
+                    key == "broker1" and value == "посредник" and "посредник 2" not in value
                 ):
                     return idx
         return None
@@ -461,13 +448,9 @@ class CalamineReader:
 
         for key in self.markers:
             marker_lowers = self._normalized_markers.get(key, [])
-            found_idx = self._find_header_index(
-                header_values, marker_lowers, key, exact=True
-            )
+            found_idx = self._find_header_index(header_values, marker_lowers, key, exact=True)
             if found_idx is None:
-                found_idx = self._find_header_index(
-                    header_values, marker_lowers, key, exact=False
-                )
+                found_idx = self._find_header_index(header_values, marker_lowers, key, exact=False)
 
             if found_idx is None and key in self.aliases:
                 alias_lowers = self._normalized_aliases.get(key, [])
@@ -502,12 +485,24 @@ class CalamineReader:
 
     @staticmethod
     def _is_trash_row(row: List[Any]) -> bool:
-        # One pre-compiled alternation search per cell (see _TRASH_PATTERN).
-        # The previous version rebuilt re.escape+re.search per cell×keyword.
         for v in row:
-            if v is None:
+            if v is None or isinstance(v, (int, float, Decimal, bool)):
                 continue
-            if _TRASH_PATTERN.search(_normalize_header_text(v)):
+            text = _normalize_header_text(v)
+            if not text:
+                continue
+            if text in {
+                "итого",
+                "всего",
+                "итог",
+                "итог дня",
+                "итоги дня",
+                "название клиента",
+                "процентном формате",
+                "в процентном формате",
+            }:
+                return True
+            if text.startswith(("итог дня", "итоги дня", "итого по", "всего по")):
                 return True
         return False
 
@@ -536,7 +531,10 @@ class CalamineReader:
         except Exception:
             logger.warning(
                 "Failed to record data loss for source=%s kind=%s reason=%s",
-                source, kind, reason, exc_info=True,
+                source,
+                kind,
+                reason,
+                exc_info=True,
             )
 
     @staticmethod
@@ -594,7 +592,9 @@ class CalamineReader:
         self,
         rows_sample: List[Any],
         header_search_terms: List[tuple[str, ...]],
-    ) -> tuple[Optional[int], Optional[Dict[str, int]], Optional[str], Optional[str], set[str], int]:
+    ) -> tuple[
+        Optional[int], Optional[Dict[str, int]], Optional[str], Optional[str], set[str], int
+    ]:
         max_score = 0
         standard_keys = set()
         best_header_idx = None
@@ -644,7 +644,18 @@ class CalamineReader:
         best_col_map: Optional[Dict[str, int]],
         best_structure_kind: Optional[str],
         best_structure_reason: Optional[str],
-    ) -> Optional[tuple[Dict[str, int], tuple[tuple[str, int], ...], Optional[int], Optional[int], Optional[int], bool, Optional[str], Optional[str]]]:
+    ) -> Optional[
+        tuple[
+            Dict[str, int],
+            tuple[tuple[str, int], ...],
+            Optional[int],
+            Optional[int],
+            Optional[int],
+            bool,
+            Optional[str],
+            Optional[str],
+        ]
+    ]:
         if best_header_idx is None or i != best_header_idx:
             return None
 
@@ -679,6 +690,8 @@ class CalamineReader:
         if isinstance(val, bool):
             return Decimal("0.00"), False, False
         if isinstance(val, (int, float)):
+            if isinstance(val, float) and (val != val or val in (float("inf"), float("-inf"))):
+                return Decimal("0.00"), False, True
             d_val = Decimal(str(val))
             return d_val, d_val != 0, False
 
@@ -692,14 +705,15 @@ class CalamineReader:
         except Exception:
             logger.debug(
                 "Decimal conversion failed for key=%s val=%s, falling back to text match",
-                key, repr(val), exc_info=True,
+                key,
+                repr(val),
+                exc_info=True,
             )
             normalized_value = _normalize_header_text(val)
             header_terms = {
                 term
                 for term in (
-                    self._normalized_markers.get(key, [])
-                    + self._normalized_aliases.get(key, [])
+                    self._normalized_markers.get(key, []) + self._normalized_aliases.get(key, [])
                 )
                 if term
             }
@@ -829,22 +843,22 @@ class CalamineReader:
             else:
                 raw_data[key] = val
 
-        raw_data, row_has_numeric_text_warning, row_warning_reason = self._apply_shifted_columns_fix(
-            raw_data,
-            row,
-            row_len,
-            amount_idx,
-            commission_idx,
-            total_idx,
-            row_has_numeric_text_warning,
-            row_warning_reason,
+        raw_data, row_has_numeric_text_warning, row_warning_reason = (
+            self._apply_shifted_columns_fix(
+                raw_data,
+                row,
+                row_len,
+                amount_idx,
+                commission_idx,
+                total_idx,
+                row_has_numeric_text_warning,
+                row_warning_reason,
+            )
         )
 
         if not (has_data and (has_financial or row_has_numeric_text_warning)):
             if has_data:
-                logger.debug(
-                    f"Row {i + 1} in {sheet_name} has data but no financial values"
-                )
+                logger.debug(f"Row {i + 1} in {sheet_name} has data but no financial values")
             return None
 
         if row_has_numeric_text_warning and not has_financial:

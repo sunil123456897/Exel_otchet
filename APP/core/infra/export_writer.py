@@ -385,6 +385,13 @@ class MasterWriter(IExporter):  # type: ignore[misc]
                 emp = _get_employee(r)
                 grouped.setdefault(emp, []).append(r)
 
+            # Индекс строки в ПОЛНОМ списке rows (потребитель row_to_data_idx
+            # адресует rows_data[data_idx]). rows.index() брал индекс первой
+            # РАВНОЙ строки — две одинаковые строки получали один индекс и
+            # подсветка применялась к неверной строке. is/id-сравнение
+            # различает дубликаты.
+            row_index_by_id = {id(r): i for i, r in enumerate(rows)}
+
             for emp_name, emp_rows in grouped.items():
                 header_row_num = ws.max_row + 1
                 ws.append([_safe_text(emp_name)] + [None] * (ws.max_column - 1))
@@ -411,10 +418,7 @@ class MasterWriter(IExporter):  # type: ignore[misc]
                         }
                     ws.append(_get_row_values(r))
                     data_row = ws.max_row
-                    try:
-                        data_idx = rows.index(r)
-                    except ValueError:
-                        data_idx = -1
+                    data_idx = row_index_by_id.get(id(r), -1)
                     if data_idx >= 0:
                         row_to_data_idx[data_row] = data_idx
                     apply_cell_hyperlink(
@@ -522,9 +526,14 @@ class MasterWriter(IExporter):  # type: ignore[misc]
         owns_wb = False
         if wb is None:
             wb = self._get_workbook()
-            # A freshly created/loaded workbook always exists here; narrow
-            # the Optional so the sheet-building code below type-checks.
-            assert wb is not None
+            if wb is None:
+                # Повреждённый/нечитаемый существующий файл не должен
+                # оборачиваться в AssertionError — даём понятную ошибку.
+                raise ExportPreflightError(
+                    f"Не удалось открыть рабочую книгу Master-отчёта: "
+                    f"{self.master_path}. Проверьте, что файл не повреждён "
+                    f"и не открыт в Excel."
+                )
             owns_wb = True
             should_save = True
 

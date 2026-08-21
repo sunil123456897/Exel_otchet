@@ -39,7 +39,7 @@ RSCH_TABLE_HEADERS = [
     "Источник",
 ]
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_RSCH_TEMPLATE_PATH = _REPO_ROOT / "РСЧ" / "шаблон отчета.xlsx"
 
 _INCOME_FILL = PatternFill(

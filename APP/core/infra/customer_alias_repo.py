@@ -7,6 +7,7 @@
 """
 
 import logging
+import threading
 from typing import Dict, List, Optional, Set
 
 from core.infra.db_connection import SQLiteConnectionManager
@@ -49,17 +50,20 @@ class CustomerAliasRepository:
     def __init__(self, connection_manager: SQLiteConnectionManager) -> None:
         self._conn_mgr = connection_manager
         self._cache: Optional[Dict[str, Set[str]]] = None
+        self._lock = threading.Lock()
 
     # ── Cache management ────────────────────────────────────
 
     def reload(self) -> None:
         """Force reload of alias cache from DB."""
-        self._cache = None
+        with self._lock:
+            self._cache = None
         self._ensure_cache()
 
     def _ensure_cache(self) -> Dict[str, Set[str]]:
-        if self._cache is not None:
-            return self._cache
+        with self._lock:
+            if self._cache is not None:
+                return self._cache
         conn = self._conn_mgr.get_connection()
         try:
             rows = conn.execute(
@@ -73,7 +77,8 @@ class CustomerAliasRepository:
             rsch = row["rsch_customer"].strip().lower()
             cache.setdefault(master, set()).add(rsch)
             cache.setdefault(rsch, set()).add(master)
-        self._cache = cache
+        with self._lock:
+            self._cache = cache
         logger.info("Loaded %d unique alias keys (%d pairs)", len(cache), len(rows))
         return cache
 
@@ -131,17 +136,22 @@ class CustomerAliasRepository:
             raise ValueError("Заказчики идентичны — алиас не нужен")
         conn = self._conn_mgr.get_connection()
         try:
+            conn.execute("BEGIN IMMEDIATE;")
             cursor = conn.execute(
                 "INSERT INTO customer_aliases (master_customer, rsch_customer, notes) "
                 "VALUES (?, ?, ?)",
                 (master, rsch, notes),
             )
             conn.commit()
-            self._cache = None  # invalidate cache
+            with self._lock:
+                self._cache = None
             logger.info("Added alias: %r ↔ %r", master, rsch)
             return int(cursor.lastrowid)
         except Exception as e:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             if "UNIQUE" in str(e):
                 raise ValueError(f"Алиас '{master}' ↔ '{rsch}' уже существует") from e
             raise
@@ -162,20 +172,23 @@ class CustomerAliasRepository:
             raise ValueError("И заказчик куратора, и заказчик РСЧ должны быть заполнены")
         conn = self._conn_mgr.get_connection()
         try:
+            conn.execute("BEGIN IMMEDIATE;")
             conn.execute(
                 "UPDATE customer_aliases SET master_customer = ?, rsch_customer = ?, "
                 "notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (master, rsch, notes, alias_id),
             )
             conn.commit()
-            self._cache = None
+            with self._lock:
+                self._cache = None
             logger.info("Updated alias id=%d", alias_id)
         except Exception as e:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             if "UNIQUE" in str(e):
-                raise ValueError(
-                    f"Алиас '{master}' ↔ '{rsch}' уже существует (дубликат)"
-                ) from e
+                raise ValueError(f"Алиас '{master}' ↔ '{rsch}' уже существует (дубликат)") from e
             raise
         finally:
             conn.close()
@@ -184,12 +197,17 @@ class CustomerAliasRepository:
         """Delete an alias by id."""
         conn = self._conn_mgr.get_connection()
         try:
+            conn.execute("BEGIN IMMEDIATE;")
             conn.execute("DELETE FROM customer_aliases WHERE id = ?", (alias_id,))
             conn.commit()
-            self._cache = None
+            with self._lock:
+                self._cache = None
             logger.info("Deleted alias id=%d", alias_id)
         except Exception:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             raise
         finally:
             conn.close()

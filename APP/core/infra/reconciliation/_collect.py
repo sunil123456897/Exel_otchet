@@ -96,6 +96,25 @@ def _header_index(
     return None
 
 
+def _require_header(
+    headers: dict[str, int],
+    header: str,
+    sheet_title: str,
+) -> int:
+    """Найти колонку РСЧ-листа или бросить понятную ошибку про формат.
+
+    Прямой доступ ``headers["Приход"]`` на «чужом» РСЧ-файле падал
+    голым KeyError('Приход') и ронял всю сверку без объяснения.
+    """
+    col = _header_index(headers, header, required=False)
+    if col is None:
+        raise ValueError(
+            f"Лист '{sheet_title}' РСЧ-файла не распознан: не найдена "
+            f"колонка '{header}'. Проверьте формат выписки."
+        )
+    return col
+
+
 def _master_cell_value(
     ws: Worksheet,
     row_idx: int,
@@ -211,7 +230,8 @@ def _collect_master_rows(
             "но нулевые Приход/Расход и пропущены. Если это неожиданно, источник "
             "может содержать формулы без кешированных значений — пересохраните "
             "файл в Excel (режим чтения data_only видит только кеш формул).",
-            zero_amount_text_rows, ws.title,
+            zero_amount_text_rows,
+            ws.title,
         )
     return output_headers, rows, excluded_rows
 
@@ -225,7 +245,7 @@ def _collect_rsch_rows(ws: Worksheet) -> list[RschReconciliationRow]:
         if _is_total_row(first):
             continue
         income = to_decimal_soft(
-            ws.cell(row_idx, headers["Приход"]).value,
+            ws.cell(row_idx, _require_header(headers, "Приход", ws.title)).value,
             sheet=ws.title,
             row_index=row_idx,
             field="Приход",
@@ -235,7 +255,7 @@ def _collect_rsch_rows(ws: Worksheet) -> list[RschReconciliationRow]:
             reason="Некорректное числовое значение в сверке; строка пропущена",
         )
         expense = to_decimal_soft(
-            ws.cell(row_idx, headers["Расход"]).value,
+            ws.cell(row_idx, _require_header(headers, "Расход", ws.title)).value,
             sheet=ws.title,
             row_index=row_idx,
             field="Расход",
@@ -247,18 +267,26 @@ def _collect_rsch_rows(ws: Worksheet) -> list[RschReconciliationRow]:
         if income == 0 and expense == 0:
             zero_amount_rows += 1
             continue
-        customer = str(ws.cell(row_idx, headers["ЗАКАЗЧИК"]).value or "").strip()
+        customer = str(
+            ws.cell(row_idx, _require_header(headers, "ЗАКАЗЧИК", ws.title)).value or ""
+        ).strip()
         if _is_excluded_customer(customer):
             continue
-        comment = str(ws.cell(row_idx, headers["Комментарий"]).value or "").strip()
+        comment = str(
+            ws.cell(row_idx, _require_header(headers, "Комментарий", ws.title)).value or ""
+        ).strip()
         if _is_excluded_rsch_comment(comment):
             continue
         rows.append(
             RschReconciliationRow(
                 row_id=f"{ws.title}:{row_idx}",
-                executor=str(ws.cell(row_idx, headers["ИСПОЛНИТЕЛЬ"]).value or "").strip(),
+                executor=str(
+                    ws.cell(row_idx, _require_header(headers, "ИСПОЛНИТЕЛЬ", ws.title)).value or ""
+                ).strip(),
                 customer=customer,
-                contractor=str(ws.cell(row_idx, headers["Контрагент"]).value or "").strip(),
+                contractor=str(
+                    ws.cell(row_idx, _require_header(headers, "Контрагент", ws.title)).value or ""
+                ).strip(),
                 comment=comment,
                 income=income,
                 expense=expense,
@@ -271,7 +299,8 @@ def _collect_rsch_rows(ws: Worksheet) -> list[RschReconciliationRow]:
             "Сверка (РСЧ): %d строк(и) на листе '%s' имеют нулевые Приход/Расход "
             "и пропущены. Если это неожиданно, источник может содержать формулы "
             "без кешированных значений — пересохраните файл в Excel.",
-            zero_amount_rows, ws.title,
+            zero_amount_rows,
+            ws.title,
         )
     return rows
 
@@ -310,11 +339,14 @@ def _score_pair(
     master: MasterReconciliationRow,
     rsch: RschReconciliationRow,
     same_row_bonus: bool = False,
+    alias_repo: Optional[Any] = None,
 ) -> float:
-    """Compute integral match score for a (master, rsch) pair.
+    """Score how well an RSCH row matches a Master row (0..100+).
 
-    Returns -1 if amount does not match at all.
-    Score ≥ 100 → VERIFIED,  ≥ 40 → REVIEW,  < 40 → ERROR.
+    Components:
+    - Same-row bonus: +30 (if row_index matches, meaning same sheet row)
+    - Executor match: +50 (full match) or +30 (alias match)
+    - Customer similarity: +0..+50 (via canonical, alias repo, substring, tokens, Jaccard, difflib)
     """
     from difflib import SequenceMatcher
 
@@ -346,6 +378,16 @@ def _score_pair(
     for candidate in (rsch.customer, rsch.contractor, rsch.comment):
         if not candidate:
             continue
+
+        # Check explicit CustomerAliasRepository mapping if available
+        if alias_repo is not None and getattr(alias_repo, "is_alias", None) is not None:
+            try:
+                if alias_repo.is_alias(master.customer, candidate):
+                    best_customer_score = 50.0
+                    break
+            except Exception:
+                pass
+
         cand_norm = _normalize_text(candidate)
         cand_canon = _canonical_match_text(candidate)
         cand_tokens = _text_tokens(candidate)
@@ -405,6 +447,7 @@ def _pair_reason(
     master: MasterReconciliationRow,
     rsch: RschReconciliationRow,
     score: float,
+    alias_repo: Optional[Any] = None,
 ) -> str:
     """Determine human-readable reason for a match pair.
 
@@ -422,6 +465,13 @@ def _pair_reason(
     for candidate in (rsch.customer, rsch.contractor, rsch.comment):
         if not candidate:
             continue
+        if alias_repo is not None and getattr(alias_repo, "is_alias", None) is not None:
+            try:
+                if alias_repo.is_alias(master.customer, candidate):
+                    customer_ok = True
+                    break
+            except Exception:
+                pass
         mc = _canonical_match_text(master.customer)
         cc = _canonical_match_text(candidate)
         if mc and mc == cc:
@@ -481,7 +531,7 @@ def _build_reconciliation_rows(
         for amt in target_amounts:
             for ri, rrow in amount_to_rsch.get(amt, []):
                 same_row = mrow.row_index > 0 and mrow.row_index == rrow.row_index
-                s = _score_pair(mrow, rrow, same_row_bonus=same_row)
+                s = _score_pair(mrow, rrow, same_row_bonus=same_row, alias_repo=alias_repo)
                 if s >= 0:
                     candidates.append((s, ri))
 
@@ -521,6 +571,7 @@ def _build_reconciliation_rows(
                         same_row_bonus=(
                             mrow.row_index > 0 and mrow.row_index == rsch_rows[ri2].row_index
                         ),
+                        alias_repo=alias_repo,
                     )
                 ]
                 if s >= 0

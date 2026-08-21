@@ -147,6 +147,40 @@ class CurrentVersion:
 # ── update lock ────────────────────────────────────────────────────────
 
 
+def _windows_pid_exists(pid: int) -> bool:
+    """Windows-only side-effect-free process-existence probe.
+
+    ``os.kill(pid, 0)`` cannot be used here: ``CTRL_C_EVENT == 0``, so
+    CPython's Windows ``os.kill`` maps signal 0 to
+    ``GenerateConsoleCtrlEvent(CTRL_C_EVENT, pid)`` — a Ctrl+C broadcast
+    to the console process group that interrupts every attached process
+    (the updater's own console and, in tests, the whole pytest session).
+    ``OpenProcess`` with query rights is a pure existence check.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    ERROR_ACCESS_DENIED = 5
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.DWORD,
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if handle:
+        kernel32.CloseHandle(handle)
+        return True
+    # Access denied means the process exists but belongs to another
+    # user/session — still "alive" from the lock's point of view.
+    return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+
+
 class UpdateLock:
     """Cross-process advisory lock to prevent two updaters running at once.
 
@@ -191,15 +225,21 @@ class UpdateLock:
     def _is_process_alive(pid: int) -> bool:
         """True if *pid* is a running process.
 
-        On Windows, ``os.kill(pid, 0)`` raises ``PermissionError`` for
-        processes that exist but are not ours — which still means
-        "alive". ``OSError``/process-not-found means dead.
+        On Windows ``os.kill(pid, 0)`` is NOT an existence check: since
+        ``CTRL_C_EVENT == 0``, CPython maps it to
+        ``GenerateConsoleCtrlEvent(CTRL_C_EVENT, pid)`` — a Ctrl+C broadcast
+        to the console process group that interrupts the whole console
+        (and, in tests, kills the pytest session). Use an OpenProcess-based
+        probe instead. On POSIX ``kill(pid, 0)`` is the canonical
+        existence check and stays in use.
         """
         # Defensive: pids are platform-dependent. A garbage value
         # (e.g. ``4294967295`` from a corrupt lock) can overflow the
         # underlying C call; treat that as "not alive".
         if pid < 1 or pid > 4194304:  # 2^22; conservative upper bound
             return False
+        if os.name == "nt":
+            return _windows_pid_exists(pid)
         try:
             os.kill(pid, 0)
             return True
@@ -408,6 +448,7 @@ class Updater:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
             self._extract(archive_path, staging)
+            self._unwrap_archive(staging)
             result.mark("staging", str(staging))
 
             # 5) L1 + L2 self-check (pluggable for tests).
@@ -467,6 +508,31 @@ class Updater:
         with zipfile.ZipFile(archive_path, "r") as zf:
             zf.extractall(dest)
 
+    def _unwrap_archive(self, staging: Path) -> None:
+        """Снять обёртку `<repo>-<branch>/` с GitHub zipball'а.
+
+        GitHub отдаёт ветки в виде zipball с единственной top-level
+        папкой (``Exel_otchet-main/APP/main.py``). Если распаковывать
+        как есть, L1-проверка ``staging/APP/main.py`` всегда падала бы,
+        и BAT уходил в legacy-PS1 — который не синхронизирует
+        ``current.json`` и после versioned-перехода молча оставлял
+        старую версию активной. Если в корне staging ровно одна папка
+        с каноническим ``APP/main.py`` внутри — сдвигаем её содержимое
+        в staging (как ``find_dist_root`` в update_exe).
+        """
+        if (staging / "APP" / "main.py").is_file():
+            return
+        entries = [e for e in staging.iterdir() if e.name != "__MACOSX"]
+        if len(entries) == 1 and entries[0].is_dir():
+            wrapper = entries[0]
+            if (wrapper / "APP" / "main.py").is_file():
+                for child in wrapper.iterdir():
+                    shutil.move(str(child), str(staging / child.name))
+                try:
+                    wrapper.rmdir()
+                except OSError:
+                    pass
+
     def _run_self_check(self, staging: Path, result: UpdateResult) -> None:
         """L1 + L2 self-check on the staged version.
 
@@ -487,15 +553,12 @@ class Updater:
         process has the old code in sys.modules already).
         """
         # L1: the staged archive MUST have the canonical layout — APP/main.py
-        # directly under staging. GitHub's branch zipballs wrap everything in a
-        # top-level ``<repo>-<branch>/`` folder; if that wrapper is present (or
-        # the layout is otherwise wrong), APP/main.py is NOT at the canonical
-        # path. We must FAIL LOUDLY here: if we let a mis-laid archive through,
-        # the atomic switch "succeeds" but ЗАПУСК.bat then can't find
-        # ``versions/<ver>/APP/main.py`` and silently runs the OLD version — a
-        # silent no-update that reports success. Failing here makes
-        # run_updater exit non-zero so the launcher falls back to the legacy
-        # PowerShell updater, which strips the wrapper and preserves local data.
+        # directly under staging. GitHub zipballs wrap everything in a
+        # top-level ``<repo>-<branch>/`` folder; ``_unwrap_archive`` strips
+        # that before L1 runs. If the canonical path is still missing, the
+        # layout is wrong (not a release we can switch to) and we must FAIL
+        # LOUDLY: a "successful" switch without a launcher-visible APP/main.py
+        # would silently keep running the OLD version.
         if not (staging / "APP" / "main.py").is_file():
             raise RuntimeError(
                 "L1: staging lacks canonical APP/main.py "

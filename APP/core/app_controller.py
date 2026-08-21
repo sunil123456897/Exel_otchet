@@ -1,6 +1,6 @@
-import concurrent.futures
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,7 +12,7 @@ from core.app.file_processor import (
     check_master_lock,
     run_engine,
 )
-from core.app.performance import resolve_max_workers
+from core.app.performance import DaemonThreadPoolExecutor, resolve_max_workers
 from core.app.curator_paths import (
     build_drive_letters_fn,
     filter_employees_for_curator,
@@ -49,6 +49,10 @@ from core.domain.interfaces import (
 from core.app.cancellation import cancel_message as _cancel_message
 from core.app.cancellation import is_cancelled as _is_cancelled
 
+# Общий лимит на закрытие приложения (shutdown): не больше этого времени
+# окно может «виснуть» при закрытии, ожидая сетевые операции.
+_SHUTDOWN_GRACE_SECONDS = 15.0
+
 
 class ConsolidationRunError(RuntimeError):
     def __init__(self, message: str, code: str = "failed") -> None:
@@ -81,7 +85,7 @@ class AppController:
         self._max_workers = resolve_max_workers(
             getattr(config_controller, "config", None)
         )
-        self._executor = concurrent.futures.ThreadPoolExecutor(
+        self._executor = DaemonThreadPoolExecutor(
             max_workers=self._max_workers,
             thread_name_prefix="hermes-worker",
         )
@@ -679,9 +683,13 @@ class AppController:
                         alias_repo=self.alias_repo,
                     )
                 except ValueError as e:
+                    # Ошибка формата РСЧ-листа — это НЕ успех: сверка не
+                    # собралась, и оператор должен это увидеть (иначе
+                    # «Сверка за X: Лист ... не распознан» с ok=True
+                    # записывалась бы в дашборд как успех).
                     on_complete(
-                        True,
-                        f"Сверка за {date_suffix}: {e}",
+                        False,
+                        f"Автосверка за {date_suffix} не собрана: {e}",
                         None,
                     )
                     return
@@ -791,19 +799,35 @@ class AppController:
         )
 
     def shutdown(self) -> None:
-        """Gracefully shut down: wait for threads and close DB."""
-        logging.info("[APP] Завершение: ожидаю завершения записей в БД...")
-        self.persistence.wait_for_writes()
+        """Gracefully shut down: wait for threads and close DB.
 
-        # Shutdown thread pool executor
-        self._executor.shutdown(wait=True)
+        Общий дедлайн на всё завершение: shutdown вызывается из
+        UI-потока (on_close), и зависшие сетевые операции не должны
+        морозить закрытие окна на десятки секунд.
+        """
+        deadline = time.monotonic() + _SHUTDOWN_GRACE_SECONDS
+        logging.info("[APP] Завершение: ожидаю завершения записей в БД...")
+        try:
+            self.persistence.wait_for_writes(timeout=_SHUTDOWN_GRACE_SECONDS)
+        except Exception as e:
+            logging.warning("[APP] Очередь записи не опустела за отведённое время: %s", e)
+
+        # Shutdown thread pool executor: НЕ ждать зависших воркеров —
+        # сетевой диск может не отвечать вечно, и wait=True повесил бы
+        # закрытие приложения. Воркеры daemon (см. DaemonThreadPoolExecutor),
+        # поэтому они не заблокируют и выход интерпретатора.
+        self._executor.shutdown(wait=False, cancel_futures=True)
         logging.info("[APP] Завершение: пул потоков остановлен.")
 
-        # Wait for active task threads to finish (with timeout)
+        # Wait for active task threads to finish, bounded by the overall
+        # shutdown deadline (не по 10 c на каждый поток).
         with self._lock:
             threads = list(self._active_threads)
         for t in threads:
-            t.join(timeout=10)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            t.join(timeout=remaining)
 
         self.persistence.close()
         logging.info("[APP] Завершение: БД закрыта.")

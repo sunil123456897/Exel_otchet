@@ -9,7 +9,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 from core.infra.excel_hyperlinks import apply_cell_hyperlink
 from core.infra.excel_backup import backup_existing_excel_output
-from core.infra.utils import atomic_save_workbook
+from core.infra.utils import atomic_save_workbook, is_file_writable, path_exists_with_timeout
 from ._types import RschReconciliationRow, ReconciliationRow
 from ._utils import (
     _COMBINED_SHEET_PRIORITY,
@@ -305,9 +305,14 @@ def build_reconciliation_report(
     rsch_path = Path(rsch_path)
     output_path = Path(output_path)
 
-    if not master_path.exists():
+    if not is_file_writable(output_path):
+        raise PermissionError(
+            f"Файл {output_path.name} открыт в другой программе (например, Excel) или заблокирован. Закройте его и повторите попытку."
+        )
+
+    if not path_exists_with_timeout(master_path):
         raise FileNotFoundError(f"Не найден мастер-отчет: {master_path}")
-    if not rsch_path.exists():
+    if not path_exists_with_timeout(rsch_path):
         raise FileNotFoundError(f"Не найден РСЧ-отчет: {rsch_path}")
 
     with (
@@ -351,9 +356,13 @@ def build_combined_reconciliation_report(
 ) -> dict[str, int]:
     rsch_path = Path(rsch_path)
     output_path = Path(output_path)
+    if not is_file_writable(output_path):
+        raise PermissionError(
+            f"Файл {output_path.name} открыт в другой программе (например, Excel) или заблокирован. Закройте его и повторите попытку."
+        )
     if not master_paths:
         raise ValueError("Не выбраны мастер-отчеты для сверки")
-    if not rsch_path.exists():
+    if not path_exists_with_timeout(rsch_path):
         raise FileNotFoundError(f"Не найден РСЧ-отчет: {rsch_path}")
 
     ordered_master_paths = _ordered_combined_master_items(master_paths)
@@ -374,7 +383,7 @@ def build_combined_reconciliation_report(
             )
             for sheet_name, master_path_value in ordered_master_paths:
                 master_path = Path(master_path_value)
-                if not master_path.exists():
+                if not path_exists_with_timeout(master_path):
                     raise FileNotFoundError(f"Не найден мастер-отчет {sheet_name}: {master_path}")
                 with _local_read_path(master_path, drive_letters) as master_read_path:
                     master_wb = None

@@ -121,8 +121,8 @@ def _canonical_match_text_cached(text: str) -> str:
     text = re.sub(r"\bук[\s_]+а\b", "ука", text)
     text = re.sub(r"\bук[\s_]+аф\b", "ука", text)  # "УК Аф..." (shorthand for УК А + bank)
     text = re.sub(r"\bук[\s_]+(?=(альфа|сбер|втб|сб)\b)", "ука ", text)
-    # Catch-all: any word starting with ука+letters (optionally _bank suffix)
-    text = re.sub(r"(?<![а-я])ука[а-я]*(?:_[а-я]+)?(?![а-я])", "ука", text)
+    # Catch-all: ука variants (ука, ука_банк, укальянс) without corrupting Russian dictionary words
+    text = re.sub(r"(?<![а-я])ука(?:[а-я]*льян[а-я]*|линс|_[а-я]+)?(?![а-я])", "ука", text)
     # "Сбер_РН" used as a synonym for УК Альянс routed via Sber settlement account
     text = re.sub(r"(?<![а-я])сбер[\s_]*рн(?![а-я])", "ука", text)
     # Tinkoff: "Тина", "Тинадар", "Тинадар", "Тина Сбер"
@@ -343,6 +343,7 @@ def _excel_safe_text(value: Any) -> Any:
     # TD-012: delegate to the canonical implementation in
     # core.infra.excel_safety to prevent the two copies from drifting.
     from core.infra.excel_safety import excel_safe_text
+
     return excel_safe_text(value)
 
 

@@ -31,23 +31,34 @@ _TEMP_COUNTER = 0
 def _run_io_with_timeout(fn: Callable[..., Any], *args: Any, timeout: float) -> Any:
     """Run a blocking I/O callable with a wall-clock timeout.
 
-    Uses a throwaway thread. On timeout the worker thread is NOT killed
-    (Python cannot safely kill threads) and is left to die with the
-    process; the *caller* is unblocked — which is what matters so the UI
-    thread does not freeze on a hung network drive ("грузит грузит и не
+    Runs *fn* on a throwaway daemon thread. On timeout the worker thread is
+    NOT killed (Python cannot safely kill threads) and is left to die with
+    the process; the *caller* is unblocked — which is what matters so the
+    UI thread does not freeze on a hung network drive ("грузит грузит и не
     выгружается").
 
-    NB: deliberately NOT using ``with ThreadPoolExecutor(...)`` because
-    its ``__exit__`` calls ``shutdown(wait=True)`` and would re-block on
-    the very hung worker we are trying to escape. ``shutdown(wait=False)``
-    returns immediately and abandons the worker.
+    The worker is a daemon thread: non-daemon threads are joined at
+    interpreter exit, so a hung ``os.stat``/``copy2`` on a dead SMB server
+    would otherwise freeze application shutdown forever (the abandoned
+    worker must never block process exit).
     """
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(fn, *args)
-    try:
-        return future.result(timeout=timeout)
-    finally:
-        executor.shutdown(wait=False)
+    result: list[Any] = []
+    error: list[BaseException] = []
+
+    def _runner() -> None:
+        try:
+            result.append(fn(*args))
+        except BaseException as exc:  # noqa: BLE001 — re-raised in the caller
+            error.append(exc)
+
+    worker = threading.Thread(target=_runner, name="io-timeout-worker", daemon=True)
+    worker.start()
+    worker.join(timeout=timeout)
+    if worker.is_alive():
+        raise concurrent.futures.TimeoutError()
+    if error:
+        raise error[0]
+    return result[0]
 
 
 def open_path(path: str) -> None:
@@ -297,9 +308,7 @@ def get_local_copy(
                 stat = SimpleNamespace(st_mtime=0, st_size=0)
     else:
         try:
-            stat = _run_io_with_timeout(
-                os.stat, network_path, timeout=NETWORK_STAT_TIMEOUT_SECONDS
-            )
+            stat = _run_io_with_timeout(os.stat, network_path, timeout=NETWORK_STAT_TIMEOUT_SECONDS)
         except concurrent.futures.TimeoutError:
             stat_unreachable = True
             stat = SimpleNamespace(st_mtime=0, st_size=0)
@@ -312,11 +321,8 @@ def get_local_copy(
             f"{network_path}. Проверьте подключение диска."
         )
 
-
     stat_mtime_ns = getattr(stat, "st_mtime_ns", int(float(stat.st_mtime) * 1_000_000_000))
-    key = hashlib.sha256(
-        f"{network_path}_{stat_mtime_ns}_{stat.st_size}".encode()
-    ).hexdigest()[:32]
+    key = hashlib.sha256(f"{network_path}_{stat_mtime_ns}_{stat.st_size}".encode()).hexdigest()[:32]
     suffix = Path(network_path).suffix
     local_path = _CACHE_DIR / f"{key}{suffix}"
 
@@ -339,10 +345,15 @@ def get_local_copy(
                 timeout=NETWORK_COPY_TIMEOUT_SECONDS,
             )
             return str(local_path), None
-        except (Exception, concurrent.futures.TimeoutError):
-            fd, temp_file = tempfile.mkstemp(suffix=suffix)
-            os.close(fd)
+        except (TimeoutError, concurrent.futures.TimeoutError):
+            raise IOError(
+                f"Network copy timed out for {network_path} after {NETWORK_COPY_TIMEOUT_SECONDS}s"
+            )
+        except Exception:
+            temp_file = None
             try:
+                fd, temp_file = tempfile.mkstemp(suffix=suffix)
+                os.close(fd)
                 _run_io_with_timeout(
                     shutil.copy2,
                     network_path,
@@ -350,19 +361,34 @@ def get_local_copy(
                     timeout=NETWORK_COPY_TIMEOUT_SECONDS,
                 )
                 return temp_file, temp_file
-            except (Exception, concurrent.futures.TimeoutError) as exc:
+            except Exception as exc:
+                if temp_file and os.path.exists(temp_file):
+                    try:
+                        os.remove(temp_file)
+                    except OSError:
+                        pass
                 raise IOError(
                     f"Network copy failed for {network_path} — no local fallback available"
                 ) from exc
 
 
-def path_exists_with_timeout(path: str | Path, timeout: float = 1.0) -> bool:
-    """Check if a path exists without blocking long on slow or offline network paths."""
+def path_exists_with_timeout(
+    path: str | Path, timeout: float = NETWORK_STAT_TIMEOUT_SECONDS
+) -> bool:
+    """Check if a path exists without blocking long on slow or offline network paths.
+
+    Default timeout matches ``NETWORK_STAT_TIMEOUT_SECONDS`` (3 c): 1 c was
+    too aggressive for slow-but-alive SMB shares and produced false
+    "file not found" / premature discovery-cache invalidation.
+    """
     p = Path(path)
     try:
         drive = p.drive
-        if drive:
-            import os
+        # UNC-пути (\\server\share\...) должны пропускаться мимо проверки
+        # буквы диска: у них p.drive == "\\server\share", которого никогда
+        # нет в os.listdrives(), иначе живая сетевая шара считалась бы
+        # несуществующей на Python 3.12+ (ломало авто-поиск файлов).
+        if drive and not drive.startswith("\\\\"):
             if hasattr(os, "listdrives"):
                 available_drives = {d.upper().rstrip(":\\") for d in os.listdrives()}
                 if drive.upper().rstrip(":\\") not in available_drives:
@@ -370,10 +396,7 @@ def path_exists_with_timeout(path: str | Path, timeout: float = 1.0) -> bool:
     except Exception:
         pass
 
-    import concurrent.futures
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(p.exists)
-        try:
-            return future.result(timeout=timeout)
-        except (concurrent.futures.TimeoutError, Exception):
-            return False
+    try:
+        return bool(_run_io_with_timeout(p.exists, timeout=timeout))
+    except Exception:
+        return False

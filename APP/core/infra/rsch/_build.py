@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import logging
@@ -17,11 +16,15 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from core.infra.excel_hyperlinks import apply_cell_hyperlink
 from core.infra.excel_backup import backup_existing_excel_output
-from core.infra.utils import atomic_save_workbook
+from core.infra.utils import atomic_save_workbook, is_file_writable, path_exists_with_timeout
 
 from ._format import _display_len, _excel_safe_text, _is_problem_row
 from ._collect import _collect_rows_from_workbook, _copy_style, _normalize_source_paths
-from ._template import _create_builtin_template_workbook, _find_total_row, _resolve_template_style_layout
+from ._template import (
+    _create_builtin_template_workbook,
+    _find_total_row,
+    _resolve_template_style_layout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,18 +52,12 @@ RSCH_TABLE_HEADERS = [
     "Источник",
 ]
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_RSCH_TEMPLATE_PATH = _REPO_ROOT / "РСЧ" / "шаблон отчета.xlsx"
 
-_INCOME_FILL = PatternFill(
-    start_color="FFC6EFCE", end_color="FFC6EFCE", fill_type="solid"
-)
-_EXPENSE_FILL = PatternFill(
-    start_color="FFFFC7CE", end_color="FFFFC7CE", fill_type="solid"
-)
-_WARNING_FILL = PatternFill(
-    start_color="FFFFFF00", end_color="FFFFFF00", fill_type="solid"
-)
+_INCOME_FILL = PatternFill(start_color="FFC6EFCE", end_color="FFC6EFCE", fill_type="solid")
+_EXPENSE_FILL = PatternFill(start_color="FFFFC7CE", end_color="FFFFC7CE", fill_type="solid")
+_WARNING_FILL = PatternFill(start_color="FFFFFF00", end_color="FFFFFF00", fill_type="solid")
 _INCOME_FONT = Font(color="FF006100", bold=True)
 _EXPENSE_FONT = Font(color="FF9C0006", bold=True)
 _HEADER_FILL = PatternFill(start_color="FF1F4E79", end_color="FF1F4E79", fill_type="solid")
@@ -233,6 +230,7 @@ def _ensure_total_row_style(
         cell.number_format = amount_formats[col_idx]
         cell.alignment = copy(_AMOUNT_ALIGNMENT)
 
+
 def _update_column_widths(widths: dict[int, int], values: list[Any]) -> None:
     for col_idx, value in enumerate(values, start=1):
         widths[col_idx] = max(widths.get(col_idx, 0), _display_len(value))
@@ -276,11 +274,12 @@ def _apply_amount_highlighting(
         expense_cell.font = copy(_EXPENSE_FONT)
 
 
-def _apply_warning_row_highlighting(ws_out: Worksheet, row_idx: int, is_table: bool = False) -> None:
+def _apply_warning_row_highlighting(
+    ws_out: Worksheet, row_idx: int, is_table: bool = False
+) -> None:
     headers = RSCH_TABLE_HEADERS if is_table else RSCH_HEADERS
     for col_idx in range(1, len(headers) + 1):
         ws_out.cell(row_idx, col_idx).fill = copy(_WARNING_FILL)
-
 
 
 def _write_rsch_sheet(
@@ -401,8 +400,14 @@ def _write_rsch_sheet(
     expense_letter = get_column_letter(expense_col)
 
     if total_row_idx > 2:
-        ws_out.cell(total_row_idx, income_col, f"=SUM({income_letter}2:{income_letter}{total_row_idx - 1})")
-        ws_out.cell(total_row_idx, expense_col, f"=SUM({expense_letter}2:{expense_letter}{total_row_idx - 1})")
+        ws_out.cell(
+            total_row_idx, income_col, f"=SUM({income_letter}2:{income_letter}{total_row_idx - 1})"
+        )
+        ws_out.cell(
+            total_row_idx,
+            expense_col,
+            f"=SUM({expense_letter}2:{expense_letter}{total_row_idx - 1})",
+        )
     else:
         ws_out.cell(total_row_idx, income_col, Decimal("0"))
         ws_out.cell(total_row_idx, expense_col, Decimal("0"))
@@ -424,9 +429,7 @@ def _write_rsch_sheet(
         force_normalize=style_layout["legacy_template"],
         is_table=is_table,
     )
-    ws_out.auto_filter.ref = (
-        f"A1:{get_column_letter(len(headers))}{max(1, total_row_idx - 1)}"
-    )
+    ws_out.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, total_row_idx - 1)}"
 
 
 def build_rsch_report(
@@ -445,30 +448,30 @@ def build_rsch_report(
     source_paths = _normalize_source_paths(source_path)
     output_path = Path(output_path)
 
+    if not is_file_writable(output_path):
+        raise PermissionError(
+            f"Файл {output_path.name} открыт в другой программе (например, Excel) или заблокирован. Закройте его и повторите попытку."
+        )
+
     # BUG 5 guard: without a date, the sheet-naming branch below would
     # try `None.strftime(...)` (AttributeError) or silently fall back to
     # the template sheet title. Fail fast with a clear message instead.
     if target_date is None and start_date is None:
         raise ValueError("build_rsch_report: требуется target_date или start_date")
 
-    template_to_use = (
-        Path(template_path) if template_path else DEFAULT_RSCH_TEMPLATE_PATH
-    )
+    template_to_use = Path(template_path) if template_path else DEFAULT_RSCH_TEMPLATE_PATH
 
     if not source_paths:
         raise ValueError("Не выбраны файлы РСЧ")
     for src_path in source_paths:
-        if not src_path.exists():
+        if not path_exists_with_timeout(src_path):
             raise FileNotFoundError(f"Не найден файл РСЧ: {src_path}")
-    if template_to_use.exists():
+    if path_exists_with_timeout(template_to_use):
         wb_template = openpyxl.load_workbook(template_to_use)
     elif template_path is not None:
         raise FileNotFoundError(f"Не найден шаблон РСЧ: {template_to_use}")
     else:
-        warning = (
-            f"Шаблон РСЧ не найден: {template_to_use}. "
-            "Используется встроенный шаблон."
-        )
+        warning = f"Шаблон РСЧ не найден: {template_to_use}. Используется встроенный шаблон."
         logger.warning(warning)
         if issues_sink is not None:
             issues_sink.append(warning)
@@ -519,8 +522,7 @@ def build_rsch_report(
                 if len(issues) > 3:
                     preview += " ..."
                 raise RuntimeError(
-                    "РСЧ: не удалось собрать строки из выбранных файлов. "
-                    f"Проблемы: {preview}"
+                    f"РСЧ: не удалось собрать строки из выбранных файлов. Проблемы: {preview}"
                 )
 
         if not rows:
@@ -564,9 +566,7 @@ def build_rsch_report(
                 )
             else:
                 sheet_date = target_date or start_date
-                sheet_name = (
-                    sheet_date.strftime("%d.%m.%Y") if sheet_date else template_ws.title
-                )
+                sheet_name = sheet_date.strftime("%d.%m.%Y") if sheet_date else template_ws.title
                 _write_rsch_sheet(
                     wb_out,
                     template_ws,

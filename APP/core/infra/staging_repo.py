@@ -3,6 +3,7 @@ import logging
 import decimal
 import threading
 import queue
+import time
 from typing import Any, Callable, Dict, List, Optional
 from pathlib import Path
 from core.infra.db_connection import SQLiteConnectionManager, sanitize_data
@@ -83,7 +84,8 @@ class DBWriterThread(threading.Thread):
         except Exception as first_err:
             self.logger.warning(
                 "Batch write failed (attempt 1/%d): %s. Retrying...",
-                self._WRITE_RETRIES + 1, first_err,
+                self._WRITE_RETRIES + 1,
+                first_err,
             )
         # Retry once
         try:
@@ -93,7 +95,8 @@ class DBWriterThread(threading.Thread):
         except Exception as retry_err:
             self.logger.critical(
                 "Batch write failed on retry too. %d rows LOST: %s",
-                sum(len(rows) for _, rows in batch), retry_err,
+                sum(len(rows) for _, rows in batch),
+                retry_err,
                 exc_info=True,
             )
             if self.error_callback is not None:
@@ -112,6 +115,7 @@ class DBWriterThread(threading.Thread):
                     amt_val = decimal.Decimal("0.00")
                     try:
                         from core.domain.data_loss_log import record_loss
+
                         record_loss(
                             source=f"staging_repo:file_id={file_id}",
                             kind="numeric_coercion",
@@ -193,7 +197,17 @@ class StagingDataRepository:
         conn = self.connection_manager.get_connection()
         try:
             for row in conn.execute(sql, (session_id,)):
-                data = json.loads(row["raw_content_json"])
+                try:
+                    data = json.loads(row["raw_content_json"])
+                except (json.JSONDecodeError, TypeError):
+                    # Одна битая запись (обрыв при жёстком выключении) не
+                    # должна ронять всю консолидацию — пропускаем и логируем.
+                    logging.warning(
+                        "Staging row %s (%s) has corrupt raw_content_json — skipped",
+                        row["row_index"],
+                        row["employee_name"],
+                    )
+                    continue
                 data.update(
                     {
                         "employee_name": row["employee_name"],
@@ -208,10 +222,21 @@ class StagingDataRepository:
 
     def close(self) -> None:
         self.writer_thread.stop()
-        self.writer_thread.join()
+        self.writer_thread.join(timeout=5.0)
 
-    def wait_for_writes(self) -> None:
-        self.write_queue.join()
+    def wait_for_writes(self, timeout: float = 30.0) -> None:
+        """Дождаться завершения очереди записи (не дольше ``timeout``).
+
+        queue.join() без таймаута может зависнуть навсегда при
+        зависшем/медленном локальном диске или антивирусе — при закрытии
+        приложения это заморозило бы окно (вызов идёт из UI-потока).
+        Опрашиваем очередь с ограничением по времени; необработанные
+        записи при этом теряются осознанно (приложение всё равно
+        завершается).
+        """
+        deadline = time.monotonic() + timeout
+        while self.write_queue.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(0.05)
         with self._write_error_lock:
             if self._write_error is not None:
                 err = self._write_error

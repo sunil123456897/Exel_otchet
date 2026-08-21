@@ -47,9 +47,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
     def _get_connection(self) -> sqlite3.Connection:
         return cast(sqlite3.Connection, self.connection_manager.get_connection())
 
-    def _execute_with_retry(
-        self, func: Callable[..., Any], *args: Any, **kwargs: Any
-    ) -> Any:
+    def _execute_with_retry(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return self.connection_manager.execute_with_retry(func, *args, **kwargs)
 
     def save_session(self, session_id: str, metadata: Dict[str, Any]) -> None:
@@ -105,9 +103,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
 
         self._execute_with_retry(_save)
 
-    def save_template_errors_batch(
-        self, session_id: str, errors: List[Dict[str, Any]]
-    ) -> None:
+    def save_template_errors_batch(self, session_id: str, errors: List[Dict[str, Any]]) -> None:
         if not errors:
             return
 
@@ -204,16 +200,18 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
                     meta = json.loads(row["metadata"]) if row["metadata"] else {}
                 except (json.JSONDecodeError, TypeError):
                     pass
-                result.append({
-                    "session_id": row["session_id"],
-                    "created_at": row["created_at"],
-                    "status": row["status"],
-                    "session_type": meta.get("session_type", ""),
-                    "target_date": meta.get("target_date", ""),
-                    "start_date": meta.get("start_date", ""),
-                    "end_date": meta.get("end_date", ""),
-                    "file_count": row["file_count"],
-                })
+                result.append(
+                    {
+                        "session_id": row["session_id"],
+                        "created_at": row["created_at"],
+                        "status": row["status"],
+                        "session_type": meta.get("session_type", ""),
+                        "target_date": meta.get("target_date", ""),
+                        "start_date": meta.get("start_date", ""),
+                        "end_date": meta.get("end_date", ""),
+                        "file_count": row["file_count"],
+                    }
+                )
             return result
         finally:
             conn.close()
@@ -256,24 +254,18 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
 
         self._execute_with_retry(_update)
 
-    def save_file_metadata(
-        self, session_id: str, files: List[Dict[str, Any]]
-    ) -> List[int]:
-        return cast(
-            List[int], self.source_file_repo.save_file_metadata(session_id, files)
-        )
+    def save_file_metadata(self, session_id: str, files: List[Dict[str, Any]]) -> List[int]:
+        return cast(List[int], self.source_file_repo.save_file_metadata(session_id, files))
 
     def save_staging_data(self, file_id: int, rows: List[Dict[str, Any]]) -> None:
         self.staging_repo.save_staging_data(file_id, rows)
 
     def get_consolidated_data(self, session_id: str) -> List[Dict[str, Any]]:
-        return cast(
-            List[Dict[str, Any]], self.staging_repo.get_consolidated_data(session_id)
-        )
+        return cast(List[Dict[str, Any]], self.staging_repo.get_consolidated_data(session_id))
 
-    def wait_for_writes(self) -> None:
-        self.source_file_repo.wait_for_writes()
-        self.staging_repo.wait_for_writes()
+    def wait_for_writes(self, timeout: float = 30.0) -> None:
+        self.source_file_repo.wait_for_writes(timeout=timeout)
+        self.staging_repo.wait_for_writes(timeout=timeout)
 
     def close(self) -> None:
         self.logger.info("Closing database manager.")
@@ -299,9 +291,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
             self.logger.warning("Failed to remove unclean shutdown flag: %s", e)
 
     def get_file_cache(self, file_path: str) -> Optional[Dict[str, Any]]:
-        return cast(
-            Optional[Dict[str, Any]], self.source_file_repo.get_file_cache(file_path)
-        )
+        return cast(Optional[Dict[str, Any]], self.source_file_repo.get_file_cache(file_path))
 
     def save_file_cache(
         self,
@@ -333,10 +323,12 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
     ) -> None:
         self.source_file_repo.save_row_cache(file_path, mtime, size, date_key, rows)
 
-    def get_discovery_cache(self, roots_key: str) -> Optional[List[Dict[str, Any]]]:
+    def get_discovery_cache(
+        self, roots_key: str, ttl_seconds: float = 12 * 3600
+    ) -> Optional[List[Dict[str, Any]]]:
         return cast(
             Optional[List[Dict[str, Any]]],
-            self.source_file_repo.get_discovery_cache(roots_key),
+            self.source_file_repo.get_discovery_cache(roots_key, ttl_seconds=ttl_seconds),
         )
 
     def save_discovery_cache(self, roots_key: str, files: List[Dict[str, Any]]) -> None:
@@ -379,39 +371,38 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
                 if not old_ids:
                     conn.commit()
                     return 0
-                placeholders = ",".join("?" for _ in old_ids)
+                cutoff_subquery = (
+                    "SELECT session_id FROM sessions "
+                    "WHERE created_at < datetime('now', ?) "
+                    "AND status IN ('completed', 'failed', 'cancelled')"
+                )
 
                 # 1. template_errors → по session_id напрямую.
                 conn.execute(
-                    f"DELETE FROM template_errors WHERE session_id IN ({placeholders})",
-                    old_ids,
+                    f"DELETE FROM template_errors WHERE session_id IN ({cutoff_subquery})",
+                    (cutoff,),
                 )
-                # 2. source_files (нужны их id) → staging_data по file_id.
-                file_rows = conn.execute(
-                    f"SELECT id FROM source_files WHERE session_id IN ({placeholders})",
-                    old_ids,
-                ).fetchall()
-                file_ids = [r[0] for r in file_rows]
-                if file_ids:
-                    file_ph = ",".join("?" for _ in file_ids)
-                    conn.execute(
-                        f"DELETE FROM staging_data WHERE file_id IN ({file_ph})",
-                        file_ids,
-                    )
+                # 2. staging_data → по file_id из source_files.
+                conn.execute(
+                    f"DELETE FROM staging_data WHERE file_id IN ("
+                    f"  SELECT id FROM source_files WHERE session_id IN ({cutoff_subquery})"
+                    f")",
+                    (cutoff,),
+                )
                 # 3. source_files (теперь orphan-free).
                 conn.execute(
-                    f"DELETE FROM source_files WHERE session_id IN ({placeholders})",
-                    old_ids,
+                    f"DELETE FROM source_files WHERE session_id IN ({cutoff_subquery})",
+                    (cutoff,),
                 )
-                # 4. consolidated_results → по session_id (если таблица есть).
+                # 4. consolidated_results → по session_id.
                 conn.execute(
-                    f"DELETE FROM consolidated_results WHERE session_id IN ({placeholders})",
-                    old_ids,
+                    f"DELETE FROM consolidated_results WHERE session_id IN ({cutoff_subquery})",
+                    (cutoff,),
                 )
                 # 5. Наконец — сами сессии.
                 cursor = conn.execute(
-                    f"DELETE FROM sessions WHERE session_id IN ({placeholders})",
-                    old_ids,
+                    f"DELETE FROM sessions WHERE session_id IN ({cutoff_subquery})",
+                    (cutoff,),
                 )
                 deleted = cursor.rowcount
                 conn.commit()

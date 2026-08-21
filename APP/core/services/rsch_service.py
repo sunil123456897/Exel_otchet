@@ -19,7 +19,9 @@ CurrentFileCb = Optional[Callable[[str, int, int], None]]
 from core.app.cancellation import cancel_message as _cancel_message
 from core.app.cancellation import is_cancelled as _is_cancelled
 from core.app.message_formatting import build_issue_preview
+from core.app.partial import mark_partial as _mark_partial
 from core.infra.rsch import build_rsch_report
+from core.infra.utils import path_exists_with_timeout
 
 
 class RschService:
@@ -192,9 +194,13 @@ class RschService:
                 total_rows = 0
                 files_written = 0
                 issues: List[str] = []
+                written_outputs: List[Path] = []
                 while current <= end:
                     if _is_cancelled(cancel_event):
-                        _cancel_message(on_complete, output_dir_path)
+                        # Только файлы ЭТОГО прогона: mark_partial(каталог)
+                        # переименовал бы и успешные отчёты, и файлы прошлых
+                        # запусков.
+                        _cancel_message(on_complete, *written_outputs)
                         return
                     output_path = output_dir_path / f"РСЧ_отчет_{current.strftime('%d.%m.%Y')}.xlsx"
                     written_rows = build_rsch_report(
@@ -207,6 +213,7 @@ class RschService:
                     if written_rows:
                         total_rows += written_rows
                         files_written += 1
+                        written_outputs.append(output_path)
                     current += timedelta(days=1)
 
                 if files_written == 0:
@@ -261,6 +268,7 @@ class RschService:
 
                 total_rows = 0
                 issues: List[str] = []
+                partial_files: List[Path] = []
                 for src, out in zip(normalized_sources, normalized_outputs, strict=True):
                     if _is_cancelled(cancel_event):
                         _cancel_message(on_complete, *normalized_outputs)
@@ -274,8 +282,14 @@ class RschService:
                     )
                     if written_rows:
                         total_rows += written_rows
-                    elif out.exists():
-                        out.unlink()
+                    elif path_exists_with_timeout(out):
+                        # Ноль строк — почти всегда сеть «моргнула» или
+                        # источник не дочитался, а не «строк больше нет».
+                        # Удалять ранее сгенерированный отчёт нельзя — это
+                        # тихая потеря данных. Паттерн .partial, как при
+                        # отмене: пользователь сам решит, удалять ли файл.
+                        _mark_partial(out)
+                        partial_files.append(out)
 
                 output_dir = (
                     normalized_outputs[0].parent if normalized_outputs else None
@@ -292,6 +306,11 @@ class RschService:
                     msg = (
                         f"РСЧ отчеты собраны: {len(normalized_outputs)} файлов, "
                         f"{total_rows} строк"
+                    )
+                if partial_files:
+                    msg += (
+                        f" {len(partial_files)} файл(ов) без строк помечены "
+                        "как .partial (не перезаписаны)"
                     )
 
                 on_complete(

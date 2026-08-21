@@ -7,12 +7,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Callable, Optional
 
-from core.app.performance import resolve_max_workers
+from core.app.performance import DaemonThreadPoolExecutor, resolve_max_workers
 from core.infra import is_file_writable
+from core.infra.utils import (
+    NETWORK_STAT_TIMEOUT_SECONDS,
+    _run_io_with_timeout,
+    path_exists_with_timeout,
+)
 from core.shared.path_scrub import safe_file_label, scrub_path
 
 
 logger = logging.getLogger(__name__)
+
+# Общий дедлайн на ожидание обработки файлов в run_engine: зависшая
+# сетевая шара не должна держать консолидацию бесконечно. Файлы, не
+# успевшие к дедлайну, помечаются ошибкой и пропускаются.
+CONSOLIDATION_WORKER_DEADLINE_SECONDS = 300.0
 
 
 def _parse_date_candidates(
@@ -189,7 +199,7 @@ def process_file_task(
         return 0
 
     path_str = meta["path"] if isinstance(meta, dict) else meta
-    if not os.path.exists(path_str):
+    if not path_exists_with_timeout(path_str):
         raise FileNotFoundError(
             f"Не найден файл отчета для сотрудника {emp_name}: {path_str}"
         )
@@ -199,7 +209,9 @@ def process_file_task(
     file_id = file_ids[0]
     try:
         # Build cache key
-        file_stat = os.stat(path_str)
+        file_stat = _run_io_with_timeout(
+            os.stat, path_str, timeout=NETWORK_STAT_TIMEOUT_SECONDS
+        )
         file_mtime = file_stat.st_mtime
         file_size = file_stat.st_size
         date_key = target_date_str or "all"
@@ -361,9 +373,13 @@ def run_engine(
     # rejections when the job straddles midnight.
     today = datetime.now()
 
-    with concurrent.futures.ThreadPoolExecutor(
+    # Воркеры daemon (см. DaemonThreadPoolExecutor): зависший на сетевом
+    # диске воркер не блокирует выход процесса. Сам цикл ожидания ниже
+    # ограничен дедлайном — «грузит грузит» не может длиться вечно.
+    executor = DaemonThreadPoolExecutor(
         max_workers=resolve_max_workers(getattr(ingestion, "config", None))
-    ) as executor:
+    )
+    try:
         future_to_file = {}
         for emp_name, metas in employees_map.items():
             for meta in metas:
@@ -389,29 +405,76 @@ def run_engine(
             if cancel_event is not None and cancel_event.is_set():
                 break
 
-        for future in concurrent.futures.as_completed(future_to_file):
-            try:
-                total_rows_processed += future.result()
-            except Exception as e:
+        done: set[Any] = set()
+        try:
+            pending = iter(
+                concurrent.futures.as_completed(
+                    future_to_file,
+                    timeout=CONSOLIDATION_WORKER_DEADLINE_SECONDS,
+                )
+            )
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                try:
+                    future = next(pending)
+                except StopIteration:
+                    break
+                done.add(future)
+                try:
+                    total_rows_processed += future.result()
+                except concurrent.futures.CancelledError:
+                    # Футура отменена (закрытие приложения / отмена операции).
+                    continue
+                except Exception as e:
+                    meta = future_to_file.get(future)
+                    file_path = meta.get("path") if isinstance(meta, dict) else str(meta)
+                    file_errors.append({"path": str(file_path), "error": str(e)})
+                    logging.error("Failed to process file %s: %s", safe_file_label(file_path), e)
+
+                processed_files += 1
+                on_progress((processed_files / total_files) * 50)
+                # FIX-009: notify the UI of the current file being processed.
+                # Uses the future's associated meta to derive a short label.
+                if on_current_file is not None:
+                    meta = future_to_file.get(future)
+                    if isinstance(meta, dict):
+                        file_label = meta.get("path") or meta.get("name") or ""
+                    else:
+                        file_label = str(meta)
+                    try:
+                        on_current_file(safe_file_label(file_label), processed_files, total_files)
+                    except Exception:
+                        pass  # UI callback must never crash the worker
+        except concurrent.futures.TimeoutError:
+            # Часть файлов не успела обработаться (зависшая/мёртвая шара):
+            # фиксируем их как ошибки и не ждём больше — консолидация
+            # продолжается на том, что успело дочитаться.
+            logging.error(
+                "Consolidation deadline (%ss) exceeded; "
+                "%s file(s) left unprocessed",
+                CONSOLIDATION_WORKER_DEADLINE_SECONDS,
+                len(future_to_file) - len(done),
+            )
+            for future in set(future_to_file) - done:
                 meta = future_to_file.get(future)
                 file_path = meta.get("path") if isinstance(meta, dict) else str(meta)
-                file_errors.append({"path": str(file_path), "error": str(e)})
-                logging.error("Failed to process file %s: %s", safe_file_label(file_path), e)
+                file_errors.append({
+                    "path": str(file_path),
+                    "error": (
+                        "Не обработан: превышен таймаут ожидания "
+                        "сетевого файла"
+                    ),
+                })
+                future.cancel()
 
-            processed_files += 1
-            on_progress((processed_files / total_files) * 50)
-            # FIX-009: notify the UI of the current file being processed.
-            # Uses the future's associated meta to derive a short label.
-            if on_current_file is not None:
-                meta = future_to_file.get(future)
-                if isinstance(meta, dict):
-                    file_label = meta.get("path") or meta.get("name") or ""
-                else:
-                    file_label = str(meta)
-                try:
-                    on_current_file(safe_file_label(file_label), processed_files, total_files)
-                except Exception:
-                    pass  # UI callback must never crash the worker
+        if cancel_event is not None and cancel_event.is_set():
+            for future in set(future_to_file) - done:
+                future.cancel()
+    finally:
+        # wait=False: после дедлайна/отмены не ждём зависшие воркеры —
+        # они daemon и не заблокируют выход процесса.
+        executor.shutdown(wait=False, cancel_futures=True)
 
     # Wait for pending DB writes to drain before returning so the
     # caller can safely check cancel or read consolidated data.

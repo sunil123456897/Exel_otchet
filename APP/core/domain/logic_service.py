@@ -101,9 +101,7 @@ class Validator(IValidator):  # type: ignore[misc]
 
         name_field_keys = ["customer", "contractor"]
         name_fields_filled = sum(
-            1
-            for k in name_field_keys
-            if row.get(k) and str(row.get(k)).strip()
+            1 for k in name_field_keys if row.get(k) and str(row.get(k)).strip()
         )
 
         non_name_marker_hits = 0
@@ -136,6 +134,7 @@ class Validator(IValidator):  # type: ignore[misc]
 
         try:
             from pydantic import ValidationError
+
             FinancialRowSchema(**row)
             return True
         except ValidationError as e:
@@ -225,16 +224,11 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
         self.inc_over = l_cfg.get("income_overrides", ["доп", "доп сф", "доп.сф", "% посред"])
         self.ret_kw = l_cfg.get("return_keywords", ["возврат"])
         self.commission_is_percent = l_cfg.get("commission_is_percent", True)
-        self.exclude_kw = l_cfg.get(
-            "exclude_keywords", ["недопустимо", "исключить", "исключение"]
-        )
+        self.exclude_kw = l_cfg.get("exclude_keywords", ["недопустимо", "исключить", "исключение"])
         # Pre-compile word-boundary patterns for income overrides so that
         # 'доп' matches 'доп оплата' but NOT 'недопустимый' (where 'доп'
         # is a substring of a completely different word).
-        self._inc_over_patterns = [
-            re.compile(r"(?<!\w)" + re.escape(kw))
-            for kw in self.inc_over
-        ]
+        self._inc_over_patterns = [re.compile(r"(?<!\w)" + re.escape(kw)) for kw in self.inc_over]
 
     _SANITIZE_CHARS = frozenset(("=", "+", "-", "@", "\t", "\r", "\n"))
 
@@ -255,9 +249,7 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
             return "'" + s
         return s
 
-    def _build_error_row(
-        self, r: Dict[str, Any], is_critical: bool = True
-    ) -> Dict[str, Any]:
+    def _build_error_row(self, r: Dict[str, Any], is_critical: bool = True) -> Dict[str, Any]:
         """Build a row dict that marks a critical data integrity error.
 
         The row is included in the output so it appears in the final report
@@ -267,12 +259,8 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
             "Дата": r.get("date", ""),
             "Источник": self._sanitize(r.get("_source_info", "Unknown")),
             "Сотрудник": self._sanitize(r.get("employee_name", "")),
-            "ЗАКАЗЧИК (название проекта, наименование ЮЛ)": self._sanitize(
-                r.get("customer", "")
-            ),
-            "ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)": self._sanitize(
-                r.get("contractor", "")
-            ),
+            "ЗАКАЗЧИК (название проекта, наименование ЮЛ)": self._sanitize(r.get("customer", "")),
+            "ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)": self._sanitize(r.get("contractor", "")),
             "сумма платежа ПРИХОД": Decimal("0.00"),
             "сумма платежа РАСХОД": Decimal("0.00"),
             "комиссия": Decimal("0.00"),
@@ -367,12 +355,8 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
             "Дата": r.get("date", ""),
             "Источник": self._sanitize(r.get("_source_info", "Unknown")),
             "Сотрудник": self._sanitize(r.get("employee_name", "")),
-            "ЗАКАЗЧИК (название проекта, наименование ЮЛ)": self._sanitize(
-                r.get("customer", "")
-            ),
-            "ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)": self._sanitize(
-                r.get("contractor", "")
-            ),
+            "ЗАКАЗЧИК (название проекта, наименование ЮЛ)": self._sanitize(r.get("customer", "")),
+            "ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)": self._sanitize(r.get("contractor", "")),
             "сумма платежа ПРИХОД": inc,
             "сумма платежа РАСХОД": exp,
             "комиссия": comm,
@@ -397,7 +381,9 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
         }
 
     def apply_financial_rules(
-        self, raw_rows: List[Dict[str, Any]], curator: Optional[str] = None,
+        self,
+        raw_rows: List[Dict[str, Any]],
+        curator: Optional[str] = None,
         curator_config: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Apply commissions, returns, and other business rules to raw rows."""
@@ -416,7 +402,11 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
             is_critical = False
             is_warn = False
 
-            source_info = row_model.model_extra.get("_source_info", "Unknown") if row_model.model_extra else "Unknown"
+            source_info = (
+                row_model.model_extra.get("_source_info", "Unknown")
+                if row_model.model_extra
+                else "Unknown"
+            )
 
             # Validate the RAW source value, not row_model.amount: the schema's
             # to_decimal validator silently coerces any unparseable cell to
@@ -430,9 +420,7 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
             try:
                 amt = to_decimal(r.get("amount"))
             except (NumericParsingError, ValueError) as e:
-                logger.error(
-                    f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}"
-                )
+                logger.error(f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}")
                 if isinstance(e, NumericParsingError):
                     # Critical parse error — record the row with is_critical flag
                     # but do NOT silently substitute zero
@@ -443,15 +431,13 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
             try:
                 tot = to_decimal(r.get("total"))
             except (NumericParsingError, ValueError) as e:
-                logger.error(
-                    f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}"
-                )
+                logger.error(f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}")
                 # Critical parse error on total — record and skip
                 res.append(self._build_error_row(r, is_critical=True))
                 continue
 
-            raw_b1, broker1_warn = self._parse_decimal_or_warn(row_model.broker1)
-            raw_b2, broker2_warn = self._parse_decimal_or_warn(row_model.broker2)
+            raw_b1, broker1_warn = self._parse_decimal_or_warn(r.get("broker1"))
+            raw_b2, broker2_warn = self._parse_decimal_or_warn(r.get("broker2"))
             is_warn = is_warn or broker1_warn or broker2_warn
 
             has_broker_values = raw_b1 != 0 or raw_b2 != 0
@@ -465,7 +451,8 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
                 # Downgrade to a warning so the financial data is preserved.
                 logger.warning(
                     "Transit parse error (non-fatal): %s | Source: %s",
-                    e, source_info,
+                    e,
+                    source_info,
                 )
                 has_transit_values = True  # Assume transit might exist — don't drop
                 is_warn = True
@@ -531,7 +518,9 @@ class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validato
         return res
 
     def consolidate(
-        self, session_id: str, curator: Optional[str] = None,
+        self,
+        session_id: str,
+        curator: Optional[str] = None,
         curator_config: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Perform SQL-based aggregation for the final report.

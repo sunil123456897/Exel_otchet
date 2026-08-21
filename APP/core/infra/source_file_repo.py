@@ -2,6 +2,7 @@ import json
 import logging
 import threading
 import queue
+import time
 from typing import Any, Dict, List, Optional, cast
 from core.infra.db_connection import SQLiteConnectionManager
 
@@ -52,9 +53,7 @@ class SourceFileRepository:
                 self._record_write_error(e)
                 self.write_queue.task_done()
 
-    def save_file_metadata(
-        self, session_id: str, files: List[Dict[str, Any]]
-    ) -> List[int]:
+    def save_file_metadata(self, session_id: str, files: List[Dict[str, Any]]) -> List[int]:
         def _save() -> List[Any]:
             ids: List[Any] = []
             conn = self.connection_manager.get_connection()
@@ -212,7 +211,9 @@ class SourceFileRepository:
 
         self.write_queue.put((_save, ()))
 
-    def get_discovery_cache(self, roots_key: str) -> Optional[List[Dict[str, Any]]]:
+    def get_discovery_cache(
+        self, roots_key: str, ttl_seconds: float = 12 * 3600
+    ) -> Optional[List[Dict[str, Any]]]:
         conn = self.connection_manager.get_connection()
         try:
             row = conn.execute(
@@ -221,19 +222,18 @@ class SourceFileRepository:
             ).fetchone()
             if row:
                 import time as _time
+
                 scanned_at = float(row["scanned_at"])
-                ttl = 12 * 3600  # 12 hours default
-                if _time.time() - scanned_at < ttl:
+                if _time.time() - scanned_at < ttl_seconds:
                     return cast(List[Dict[str, Any]], json.loads(row["files_json"]))
             return None
         finally:
             conn.close()
 
-    def save_discovery_cache(
-        self, roots_key: str, files: List[Dict[str, Any]]
-    ) -> None:
+    def save_discovery_cache(self, roots_key: str, files: List[Dict[str, Any]]) -> None:
         def _save() -> None:
             import time as _time
+
             conn = self.connection_manager.get_connection()
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -257,7 +257,14 @@ class SourceFileRepository:
     def close(self) -> None:
         self.wait_for_writes()
         self.write_queue.put(None)
-        self.writer_thread.join()
+        self.writer_thread.join(timeout=5.0)
 
-    def wait_for_writes(self) -> None:
-        self.write_queue.join()
+    def wait_for_writes(self, timeout: float = 30.0) -> None:
+        """Дождаться завершения очереди записи (не дольше ``timeout``)."""
+        deadline = time.monotonic() + timeout
+        while self.write_queue.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with self._write_error_lock:
+            err = self._write_error
+        if err is not None:
+            self._logger.error("Error in async source file writer: %s", err)

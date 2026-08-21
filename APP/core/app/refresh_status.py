@@ -19,6 +19,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.app.file_processor import date_matches_target
 from core.app.curator_paths import normalize_selected_datetime
+from core.infra.utils import (
+    NETWORK_STAT_TIMEOUT_SECONDS,
+    _run_io_with_timeout,
+    path_exists_with_timeout,
+)
 
 
 def has_target_date(
@@ -47,7 +52,7 @@ def check_employee_refresh_status(
     """
     metas = employees_map.get(name, [])
     paths = [m["path"] if isinstance(m, dict) else m for m in metas]
-    paths = [p for p in paths if os.path.exists(p)]
+    paths = [p for p in paths if path_exists_with_timeout(p)]
 
     if not paths:
         return (name, "🔴 НЕТ ФАЙЛА", "---", "missing")
@@ -61,7 +66,9 @@ def check_employee_refresh_status(
         forced_refresh_tokens = set()
         for p in paths:
             p_path = Path(p)
-            stat = os.stat(p_path)
+            stat = _run_io_with_timeout(
+                os.stat, p_path, timeout=NETWORK_STAT_TIMEOUT_SECONDS
+            )
             stat_mtime = stat.st_mtime
             stat_size = stat.st_size
             cache = persistence.get_file_cache(str(p_path))
@@ -166,7 +173,18 @@ def run_refresh_status(
             for i, future in enumerate(
                 concurrent.futures.as_completed(futures, timeout=30)
             ):
-                local_data.append(future.result())
+                try:
+                    local_data.append(future.result())
+                except concurrent.futures.CancelledError:
+                    # Executor shut down / futures cancelled (app closing):
+                    # stop collecting, keep partial results.
+                    break
+                except Exception as exc:  # noqa: BLE001 — worker isolation
+                    logging.warning(
+                        "[NET] Refresh status worker failed for %s: %s",
+                        futures.get(future),
+                        exc,
+                    )
                 on_progress(((i + 1) / total_count) * 100)
         except concurrent.futures.TimeoutError:
             # A single hung stat lookup (network drive stall, etc.)

@@ -1,4 +1,5 @@
 import logging
+from core.infra.utils import path_exists_with_timeout
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -43,7 +44,7 @@ def _resolve_reports_alias(path_str: str, config_controller: Any) -> Optional[Pa
         if root_parts[-1].lower() != curator_root_name.lower():
             continue
         candidate = Path(root, *suffix_parts)
-        if candidate.exists():
+        if path_exists_with_timeout(candidate):
             return candidate
 
     return None
@@ -163,14 +164,14 @@ def resolve_employee_path(
     if found_meta:
         return found_meta["path"], found_meta, True
 
-    if p_abs.is_absolute() and p_abs.exists():
+    if p_abs.is_absolute() and path_exists_with_timeout(p_abs):
         return str(p_abs), _build_meta(str(p_abs), file_id, file_hash), False
 
     alt_p = _resolve_relative_from_config(p_abs, config_controller)
-    if alt_p.exists():
+    if path_exists_with_timeout(alt_p):
         p_abs = alt_p
 
-    if p_abs.exists():
+    if path_exists_with_timeout(p_abs):
         return str(p_abs), _build_meta(str(p_abs), file_id, file_hash), False
 
     return path_str, None, False

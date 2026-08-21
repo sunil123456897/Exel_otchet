@@ -7,12 +7,17 @@ import sys
 import threading
 import zipfile
 from pathlib import Path
-from typing import List, Dict, Any, cast
+from typing import List, Dict, Any
 import xml.etree.ElementTree as ET
 from python_calamine import CalamineWorkbook
 
 from core.domain import IDataSource
-from core.infra.utils import get_local_copy, path_exists_with_timeout
+from core.infra.utils import (
+    NETWORK_STAT_TIMEOUT_SECONDS,
+    _run_io_with_timeout,
+    get_local_copy,
+    path_exists_with_timeout,
+)
 from core.infra.ingestion_reader import CalamineReader, extract_date_from_sheet
 
 logger = logging.getLogger(__name__)
@@ -39,6 +44,7 @@ def _extract_dates_from_sheet_names(sheet_names: List[str]) -> List[str]:
             try:
                 from core.domain.date_warnings import classify_sheet_date
                 from core.domain.data_loss_log import record_loss
+
                 warning = classify_sheet_date(sheet_date)
                 if warning.kind.value != "ok":
                     record_loss(
@@ -59,8 +65,7 @@ def _get_xlsx_sheet_dates_from_metadata(target_path: str | Path) -> List[str]:
         workbook_xml = archive.read(_WORKBOOK_XML)
     root = ET.fromstring(workbook_xml)
     sheet_names = [
-        str(sheet.attrib.get("name", ""))
-        for sheet in root.findall(f".//{_SPREADSHEET_NS}sheet")
+        str(sheet.attrib.get("name", "")) for sheet in root.findall(f".//{_SPREADSHEET_NS}sheet")
     ]
     return _extract_dates_from_sheet_names(sheet_names)
 
@@ -203,7 +208,9 @@ else:
     )
     try:
         deadline = time.monotonic() + timeout
-        while proc.poll() is None:
+        stdout = ""
+        stderr = ""
+        while True:
             if cancel_event is not None and cancel_event.is_set():
                 proc.terminate()
                 try:
@@ -221,9 +228,9 @@ else:
                     proc.kill()
                     proc.wait(timeout=3)
                 return {"ok": False, "error": "worker timed out"}
-            # Poll at 0.5 s intervals — fast enough for cancel, cheap on CPU
             try:
-                proc.wait(timeout=min(0.5, remaining))
+                stdout, stderr = proc.communicate(timeout=min(0.5, remaining))
+                break
             except subprocess.TimeoutExpired:
                 continue
     except Exception as exc:
@@ -233,8 +240,8 @@ else:
             pass
         return {"ok": False, "error": str(exc)}
 
-    stdout = cast(str, proc.stdout or "").strip()
-    stderr = cast(str, proc.stderr or "").strip()
+    stdout = (stdout or "").strip()
+    stderr = (stderr or "").strip()
     if proc.returncode != 0:
         return {
             "ok": False,
@@ -261,8 +268,13 @@ def _should_isolate_calamine(file_path: Path | str) -> bool:
     if "crash" in normalized:
         return True
     try:
-        if os.path.exists(file_path):
-            return os.path.getsize(file_path) > 15 * 1024 * 1024
+        if path_exists_with_timeout(file_path):
+            size = _run_io_with_timeout(
+                os.path.getsize,
+                file_path,
+                timeout=NETWORK_STAT_TIMEOUT_SECONDS,
+            )
+            return bool(size > 15 * 1024 * 1024)
     except Exception:
         pass
     return True
@@ -271,9 +283,7 @@ def _should_isolate_calamine(file_path: Path | str) -> bool:
 # Note [misc ignore]: dual module identity (APP.core.* vs core.*) makes mypy
 # see the interface as Any; subclassing is correct at runtime.
 class IngestionEngine(IDataSource):  # type: ignore[misc]
-    def __init__(
-        self, config_markers: Dict[str, str], drive_letters: tuple[str, ...] = ("Q", "Z")
-    ):
+    def __init__(self, config_markers: Dict[str, str], drive_letters: tuple[str, ...] = ("Q", "Z")):
         self.markers = config_markers
         self.drive_letters = tuple(d.upper() for d in drive_letters)
         self.config: dict[str, Any] = {}
@@ -334,13 +344,9 @@ class IngestionEngine(IDataSource):  # type: ignore[misc]
                 if metadata_dates is not None:
                     return metadata_dates
             if should_isolate:
-                payload = _run_calamine_worker(
-                    "dates", target_path, self.markers, self.aliases
-                )
+                payload = _run_calamine_worker("dates", target_path, self.markers, self.aliases)
                 if not payload.get("ok"):
-                    raise RuntimeError(
-                        payload.get("error", "unknown calamine worker error")
-                    )
+                    raise RuntimeError(payload.get("error", "unknown calamine worker error"))
                 for d in payload.get("result", []):
                     if d:
                         dates.add(d)
@@ -387,9 +393,7 @@ class IngestionEngine(IDataSource):  # type: ignore[misc]
                             if not entry.is_file(follow_symlinks=False):
                                 continue
                             f = entry.name
-                            if f.startswith("~$") or not f.lower().endswith(
-                                (".xlsx", ".xlsb")
-                            ):
+                            if f.startswith("~$") or not f.lower().endswith((".xlsx", ".xlsb")):
                                 continue
                             stat = entry.stat(follow_symlinks=False)
                             # СКИПИРУЕМ хэширование при сканировании (это ОЧЕНЬ медленно по сети)
@@ -419,7 +423,7 @@ class IngestionEngine(IDataSource):  # type: ignore[misc]
         end_date_str: str | None = None,
     ) -> List[Dict[str, Any]]:
         """Read Excel file with retry logic for transient network errors."""
-        if not self._should_isolate_calamine(file_path) and not file_path.exists():
+        if not self._should_isolate_calamine(file_path) and not path_exists_with_timeout(file_path):
             if strict_io:
                 raise FileNotFoundError(f"Не найден файл отчета: {file_path}")
             return []
@@ -467,15 +471,12 @@ class IngestionEngine(IDataSource):  # type: ignore[misc]
                         end_date_str=end_date_str,
                     )
                     return scoped_rows
-                direct_rows: List[Dict[str, Any]] = self.reader.read(
-                    file_path, strict_io=strict_io
-                )
+                direct_rows: List[Dict[str, Any]] = self.reader.read(file_path, strict_io=strict_io)
                 return direct_rows
             except (OSError, IOError, PermissionError) as e:
                 last_err = e
                 logger.warning(
-                    f"File read retry {attempt + 1}/{_FILE_READ_RETRIES} for "
-                    f"{file_path}: {e}"
+                    f"File read retry {attempt + 1}/{_FILE_READ_RETRIES} for {file_path}: {e}"
                 )
                 time.sleep(min(60, _FILE_READ_BACKOFF * (2**attempt)))
             except RuntimeError as e:
@@ -486,7 +487,5 @@ class IngestionEngine(IDataSource):  # type: ignore[misc]
                 return []
         if strict_io and last_err is not None:
             raise last_err
-        logger.error(
-            f"Failed to read {file_path} after {_FILE_READ_RETRIES} retries: {last_err}"
-        )
+        logger.error(f"Failed to read {file_path} after {_FILE_READ_RETRIES} retries: {last_err}")
         return []

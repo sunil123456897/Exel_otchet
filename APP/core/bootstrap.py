@@ -2,6 +2,7 @@
 
 import logging
 import importlib.util
+import os
 import re
 import sqlite3
 from pathlib import Path, PureWindowsPath
@@ -89,7 +90,11 @@ def _validate_path_safety(
         # On OSError (e.g. network path unavailable), fall back to strict string check
         resolved_str = str(resolved).lower().rstrip("\\/")
         app_root_str = str(app_root).lower().rstrip("\\/")
-        if not resolved_str.startswith(app_root_str):
+        # Граница сегмента: "C:\app2\x" не должна проходить как "C:\app".
+        if not (
+            resolved_str == app_root_str
+            or resolved_str.startswith(app_root_str + os.sep)
+        ):
             raise ValueError(
                 f"Path traversal detected: '{resolved}' escapes app root '{app_root}'"
             ) from os_err

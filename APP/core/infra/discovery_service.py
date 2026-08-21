@@ -1,10 +1,10 @@
 import hashlib
 import logging
 import time
-import concurrent.futures
 from pathlib import Path
 from typing import List, Dict, Any, Iterable, Optional
 
+from core.app.performance import DaemonThreadPoolExecutor
 from core.infra.config_controller import ConfigController
 from core.infra.ingestion_engine import IngestionEngine
 from core.infra.path_resolver import resolve_employee_path
@@ -136,7 +136,7 @@ class DiscoveryService:
         if self.persistence is not None:
             try:
                 cached: Optional[List[Dict[str, Any]]] = self.persistence.get_discovery_cache(
-                    roots_key
+                    roots_key, ttl_seconds=self._discovery_cache_ttl(config)
                 )
                 if cached is not None:
                     # TD-020: spot-check that a sample of cached files
@@ -212,7 +212,10 @@ class DiscoveryService:
             if not path_str:
                 continue
             try:
-                if not Path(path_str).exists():
+                # Таймаутный exists: блокирующий Path.exists() на зависшем
+                # SMB-диске заморозил бы вызывающий поток (остальной код
+                # использует path_exists_with_timeout для той же задачи).
+                if not path_exists_with_timeout(path_str):
                     return True  # stale — file gone
             except (OSError, ValueError):
                 return True  # treat invalid path as stale
@@ -370,7 +373,9 @@ class DiscoveryService:
             return scan_root(roots_to_scan[0])
 
         max_workers = min(16, len(roots_to_scan))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # Daemon-воркеры: зависший скан шары не должен вешать выход
+        # процесса (см. DaemonThreadPoolExecutor).
+        with DaemonThreadPoolExecutor(max_workers=max_workers) as executor:
             for files in executor.map(scan_root, roots_to_scan):
                 discovered_files.extend(files)
         return discovered_files

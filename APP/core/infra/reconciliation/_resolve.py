@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Iterator
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
-from core.infra.utils import get_local_copy
+from core.infra.utils import get_local_copy, path_exists_with_timeout
 from ._types import MasterReconciliationRow, RschReconciliationRow
 from ._utils import (
     _compact_text,
@@ -175,7 +175,7 @@ def _resolve_combined_target_date(
     common_dates: set[date] | None = None
     for sheet_name, master_path_value in master_paths:
         master_path = Path(master_path_value)
-        if not master_path.exists():
+        if not path_exists_with_timeout(master_path):
             raise FileNotFoundError(f"Не найден мастер-отчет {sheet_name}: {master_path}")
         with _local_read_path(master_path, drive_letters) as master_read_path:
             master_wb = None

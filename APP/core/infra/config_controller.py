@@ -7,8 +7,33 @@ from pathlib import Path
 from typing import Any, Dict, List, cast
 from ruamel.yaml import YAML
 
-from core.infra.utils import atomic_save_yaml
+from core.infra.utils import (
+    NETWORK_COPY_TIMEOUT_SECONDS,
+    NETWORK_STAT_TIMEOUT_SECONDS,
+    _run_io_with_timeout,
+    atomic_save_yaml,
+    path_exists_with_timeout,
+)
 from core.shared.path_scrub import scrub_path
+
+
+def _resolve_network_safe(p: Path) -> Path:
+    """Path.resolve() с таймаутом и строковым fallback.
+
+    Path.resolve() на Windows делает реальные файловые операции
+    (GetFinalPathNameByHandle → CreateFileW): на зависшей сетевой шаре он
+    блокируется на SMB-таймаут и морозит UI-поток (resolve_path
+    вызывается при каждом клике «Собрать»/«Обновить»). При таймауте
+    используем строковый os.path.abspath: он нормализует ``..`` и
+    разделители без обращения к диску, чего достаточно для
+    allowlist-проверки _is_path_under.
+    """
+    try:
+        return Path(
+            _run_io_with_timeout(p.resolve, timeout=NETWORK_STAT_TIMEOUT_SECONDS)
+        )
+    except TimeoutError:
+        return Path(os.path.abspath(str(p)))
 
 
 class ConfigController:
@@ -22,6 +47,10 @@ class ConfigController:
         self.employees_path = str(emp_path)
         self.employees = self._load_employees()
         self._employees_lock = threading.Lock()
+        # Общий лок записи: save_config()/save_employees() вызываются и из
+        # GUI-потока, и из воркеров (discovery autosave) — без лока два
+        # параллельных сохранения могли перекрыть друг друга.
+        self._save_lock = threading.Lock()
 
     def _load_employees(self) -> Dict[str, Any]:
         try:
@@ -33,21 +62,22 @@ class ConfigController:
         return {}
 
     def _save_employees(self) -> None:
-        try:
-            atomic_save_yaml(self.employees_path, self.employees, self.yaml)
-            # Restrict to owner-only read/write — employees.yaml contains
-            # network paths and file fingerprints that shouldn't be
-            # world-readable on shared machines.
+        with self._save_lock:
             try:
-                os.chmod(self.employees_path, 0o600)
-            except OSError as chmod_err:
-                logging.warning(
-                    "Could not restrict %s permissions: %s",
-                    self.employees_path,
-                    chmod_err,
-                )
-        except Exception as e:
-            logging.error(f"Error saving employees: {e}")
+                atomic_save_yaml(self.employees_path, self.employees, self.yaml)
+                # Restrict to owner-only read/write — employees.yaml contains
+                # network paths and file fingerprints that shouldn't be
+                # world-readable on shared machines.
+                try:
+                    os.chmod(self.employees_path, 0o600)
+                except OSError as chmod_err:
+                    logging.warning(
+                        "Could not restrict %s permissions: %s",
+                        self.employees_path,
+                        chmod_err,
+                    )
+            except Exception as e:
+                logging.error(f"Error saving employees: {e}")
 
     def load_config(self) -> Dict[str, Any]:
         """Loads the configuration from the YAML file."""
@@ -94,19 +124,20 @@ class ConfigController:
 
     def save_config(self) -> None:
         """Saves the current configuration to the YAML file."""
-        try:
-            atomic_save_yaml(self.config_path, self.config, self.yaml)
-            # Restrict to owner-only read/write — see load_config.
+        with self._save_lock:
             try:
-                os.chmod(self.config_path, 0o600)
-            except OSError as chmod_err:
-                logging.warning(
-                    "Could not restrict %s permissions: %s",
-                    self.config_path,
-                    chmod_err,
-                )
-        except Exception as e:
-            logging.error(f"Error saving config: {e}")
+                atomic_save_yaml(self.config_path, self.config, self.yaml)
+                # Restrict to owner-only read/write — see load_config.
+                try:
+                    os.chmod(self.config_path, 0o600)
+                except OSError as chmod_err:
+                    logging.warning(
+                        "Could not restrict %s permissions: %s",
+                        self.config_path,
+                        chmod_err,
+                    )
+            except Exception as e:
+                logging.error(f"Error saving config: {e}")
 
     def _invalidate_discovery_cache(self) -> None:
         if isinstance(self.config, dict):
@@ -131,17 +162,27 @@ class ConfigController:
     def attach_files(self, emp_name: str, files: List[str], append: bool = True) -> None:
         """Attaches files to an employee, updating metadata for smart tracking."""
         new_metas: List[Any] = []
+
+        def _md5_fingerprint(fp: str) -> str:
+            with open(fp, "rb") as f:
+                digest = hashlib.md5()
+                for chunk in iter(lambda: f.read(8192), b""):
+                    digest.update(chunk)
+                return digest.hexdigest()
+
         for fp in files:
             p: Any = Path(fp).absolute()
-            if not p.exists():
+            # Все сетевые операции с таймаутом: attach вызывается из UI-
+            # потока, и зависшая шара не должна морозить окно.
+            if not path_exists_with_timeout(p):
                 continue
             try:
-                stat = os.stat(p)
-                with open(p, "rb") as f:
-                    digest = hashlib.md5()
-                    for chunk in iter(lambda: f.read(8192), b""):
-                        digest.update(chunk)
-                    h = digest.hexdigest()
+                stat = _run_io_with_timeout(
+                    os.stat, p, timeout=NETWORK_STAT_TIMEOUT_SECONDS
+                )
+                h = _run_io_with_timeout(
+                    _md5_fingerprint, fp, timeout=NETWORK_COPY_TIMEOUT_SECONDS
+                )
                 new_metas.append({"path": str(p), "id": stat.st_ino, "fp": h})
             except Exception as e:
                 logging.error(f"Error generating metadata for {fp}: {e}")
@@ -179,7 +220,7 @@ class ConfigController:
             # so only paths under a configured source_root, the config dir,
             # or the project root are accepted.
             try:
-                resolved_abs = Path(path_str).resolve()
+                resolved_abs = _resolve_network_safe(Path(path_str))
             except (OSError, ValueError) as exc:
                 raise ValueError(
                     f"Path traversal detected: invalid path '{scrub_path(path_str)}'"
@@ -196,7 +237,7 @@ class ConfigController:
             # Defensive: should be unreachable because _is_effectively_absolute
             # already covers Posix absolute paths — kept for safety.
             return p
-        resolved = (Path(self.config_path).parent / p).resolve()
+        resolved = _resolve_network_safe(Path(self.config_path).parent / p)
         # Use the explicit separator-boundary check instead of a naive
         # str.startswith, which would match /app/config_evil against
         # /app/config. Allowlist also includes source_roots so legitimate
@@ -224,7 +265,7 @@ class ConfigController:
             return roots
         for raw in src_roots_raw:
             try:
-                roots.append(Path(str(raw)).resolve())
+                roots.append(_resolve_network_safe(Path(str(raw))))
             except (OSError, ValueError):
                 continue
         return roots

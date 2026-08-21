@@ -106,7 +106,7 @@ class SQLiteConnectionManager:
         conn = sqlite3.connect(
             self.db_path,
             detect_types=sqlite3.PARSE_DECLTYPES,
-            timeout=self.config.get("database", {}).get("timeout", 30.0),
+            timeout=self.config.get("database", {}).get("timeout", 5.0),
         )
         try:
             conn.row_factory = sqlite3.Row
@@ -119,7 +119,8 @@ class SQLiteConnectionManager:
             conn.execute("PRAGMA temp_store = MEMORY;")
             conn.execute("PRAGMA cache_size = -64000;")
             conn.execute("PRAGMA mmap_size = 268435456;")
-            conn.execute("PRAGMA busy_timeout = 5000;")
+            timeout_sec = float(self.config.get("database", {}).get("timeout", 5.0))
+            conn.execute(f"PRAGMA busy_timeout = {int(timeout_sec * 1000)};")
             # Overwrite deleted content with zeros so that subsequent VACUUM
             # genuinely removes the bytes from the file (defense-in-depth
             # for PII retention; no business-logic change).
@@ -136,7 +137,8 @@ class SQLiteConnectionManager:
             except OSError as chmod_err:
                 self.logger.warning(
                     "Could not restrict %s permissions: %s",
-                    self.db_path, chmod_err,
+                    self.db_path,
+                    chmod_err,
                 )
             return conn
         except sqlite3.Error:
@@ -212,7 +214,9 @@ class SQLiteConnectionManager:
                 "DELETE FROM discovery_cache WHERE scanned_at < CAST(strftime('%s','now') AS REAL) - 43200"
             )
             conn.commit()
-            self.logger.info("Cache cleanup: removed stale row_cache, file_cache, discovery_cache entries")
+            self.logger.info(
+                "Cache cleanup: removed stale row_cache, file_cache, discovery_cache entries"
+            )
         except sqlite3.Error as e:
             self.logger.warning("Cache cleanup failed (non-fatal): %s", e)
         finally:
@@ -221,6 +225,7 @@ class SQLiteConnectionManager:
     def _backup_db(self) -> None:
         """Create a timestamped backup of the database file before migrations."""
         import shutil
+
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = self.db_path.parent / f"{self.db_path.name}.backup_{timestamp}"
         try:
@@ -233,19 +238,16 @@ class SQLiteConnectionManager:
         migrations_dir = _app_base() / "migrations"
         if not migrations_dir.is_dir():
             return
-        pending = sorted(
-            p for p in migrations_dir.glob("*.sql") if p.is_file()
-        )
+        pending = sorted(p for p in migrations_dir.glob("*.sql") if p.is_file())
         conn = self.get_connection()
         try:
-            conn.execute("CREATE TABLE IF NOT EXISTS _migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS _migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+            )
             if not pending:
                 return
             applied = {
-                row[0]
-                for row in conn.execute(
-                    "SELECT filename FROM _migrations"
-                ).fetchall()
+                row[0] for row in conn.execute("SELECT filename FROM _migrations").fetchall()
             }
             unapplied = [p for p in pending if p.name not in applied]
             if unapplied:
@@ -282,7 +284,8 @@ class SQLiteConnectionManager:
                     # app is at least usable for diagnosis.
                     self.logger.error(
                         "Migration %s failed and was rolled back: %s",
-                        name, exc,
+                        name,
+                        exc,
                     )
                     raise
         finally:
@@ -303,10 +306,7 @@ class SQLiteConnectionManager:
             # Drop full-line and trailing comments so empty/comment-only
             # splits don't reach execute() as no-ops that some SQLite
             # builds reject.
-            lines = [
-                line for line in raw.splitlines()
-                if not line.strip().startswith("--")
-            ]
+            lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
             stmt = "\n".join(lines).strip()
             if stmt:
                 statements.append(stmt + ";")
@@ -324,8 +324,7 @@ class SQLiteConnectionManager:
                     last_err = e
                     delay = self.retry_backoff * (2**attempt)
                     self.logger.warning(
-                        f"SQLite retry {attempt + 1}/{attempt_count}: {e}, "
-                        f"waiting {delay:.1f}s"
+                        f"SQLite retry {attempt + 1}/{attempt_count}: {e}, waiting {delay:.1f}s"
                     )
                     if attempt < attempt_count - 1:
                         time.sleep(delay)
