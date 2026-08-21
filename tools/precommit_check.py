@@ -37,18 +37,11 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def _normalise(text: str) -> set[str]:
-    """Strip line numbers so a pure shift from editing nearby code is
-    not counted as a new error."""
-    import re
+    """Delegate to the canonical normalisation (qa_mypy_baseline.normalize)
+    so baseline entries and live findings are compared like-for-like."""
+    from qa_mypy_baseline import normalize
 
-    out = set()
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        line = re.sub(r":\d+:", ":N:", line)
-        out.add(line)
-    return out
+    return {normalize(line) for line in text.splitlines() if line.strip()}
 
 
 def main() -> int:

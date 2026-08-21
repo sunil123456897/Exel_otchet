@@ -15,6 +15,7 @@ Output goes to ``.mypy_baseline.txt`` at the repository root by default.
 Print a summary so the operator can see how many distinct findings were
 captured.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,24 +24,30 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Matches the ``path:line:col? message`` shape produced by mypy. We only
-# rewrite the first ``:digits:`` occurrence (the line number).
-_LINE_NUM_RE = re.compile(r"(?P<prefix>^\S+?):(?P<lineno>\d+):(?P<rest>.*$)")
+# Any ``:digits:`` segment (line and, if present, column) becomes ``:N`` so
+# adding/removing a line above the error does not look like a new finding.
+# This is THE canonical normalisation — precommit_check.py and
+# ci_mypy_check.py delegate here so all three gates compare like-for-like.
+_LINE_NUM_RE = re.compile(r":\d+:")
 
 
 def normalize(raw_line: str) -> str:
     """Return a path/lineno-stable form of *raw_line*."""
     line = raw_line.replace("\\", "/").rstrip()
-    m = _LINE_NUM_RE.match(line)
-    if m:
-        return f"{m.group('prefix')}:LINE:{m.group('rest')}"
-    return line
+    return _LINE_NUM_RE.sub(":N:", line)
 
 
 def run_mypy(repo_root: Path, python_exe: str) -> str:
     """Run ``mypy --strict APP`` and return combined stdout output."""
-    cmd = [python_exe, "-m", "mypy", "APP",
-           "--ignore-missing-imports", "--strict", "--no-error-summary"]
+    cmd = [
+        python_exe,
+        "-m",
+        "mypy",
+        "APP",
+        "--ignore-missing-imports",
+        "--strict",
+        "--no-error-summary",
+    ]
     print(f"[baseline] running: {' '.join(cmd)}", file=sys.stderr)
     # mypy writes its findings to stdout. We capture both streams but use
     # stdout for the actual baseline content.
@@ -60,10 +67,9 @@ def run_mypy(repo_root: Path, python_exe: str) -> str:
 
 def refresh(repo_root: Path, python_exe: str, out_path: Path) -> int:
     raw = run_mypy(repo_root, python_exe)
-    raw_lines = [l for l in raw.splitlines() if l.strip()]
-    normalized = sorted({normalize(l) for l in raw_lines})
-    out_path.write_text("\n".join(normalized) + ("\n" if normalized else ""),
-                        encoding="utf-8")
+    raw_lines = [line for line in raw.splitlines() if line.strip()]
+    normalized = sorted({normalize(line) for line in raw_lines})
+    out_path.write_text("\n".join(normalized) + ("\n" if normalized else ""), encoding="utf-8")
     print(f"[baseline] wrote {len(normalized)} normalized findings to {out_path}")
     print(f"[baseline] raw lines: {len(raw_lines)}")
     return len(normalized)
@@ -71,12 +77,13 @@ def refresh(repo_root: Path, python_exe: str, out_path: Path) -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--repo-root", default=".",
-                   help="repository root (default: current dir)")
-    p.add_argument("--python", default=sys.executable,
-                   help="python interpreter to run mypy with")
-    p.add_argument("--out", default=".mypy_baseline.txt",
-                   help="output baseline file (default: ./.mypy_baseline.txt)")
+    p.add_argument("--repo-root", default=".", help="repository root (default: current dir)")
+    p.add_argument("--python", default=sys.executable, help="python interpreter to run mypy with")
+    p.add_argument(
+        "--out",
+        default=".mypy_baseline.txt",
+        help="output baseline file (default: ./.mypy_baseline.txt)",
+    )
     args = p.parse_args()
 
     repo_root = Path(args.repo_root).resolve()

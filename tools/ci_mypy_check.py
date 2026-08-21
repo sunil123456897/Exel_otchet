@@ -11,7 +11,7 @@ Behaviour:
 * Runs ``mypy --strict APP``.
 * Captures **both** stdout and stderr; uses stdout for the actual findings.
 * Normalizes each finding the same way ``qa_mypy_baseline.py`` does
-  (``\\`` → ``/``, ``:NN:`` → ``:LINE:``) so adding/removing a line above
+  (``\\`` → ``/``, every ``:NN:`` → ``:N:``) so adding/removing a line above
   an existing error is not mistaken for a new one.
 * Compares the normalized set against ``.mypy_baseline.txt``.
 * Exits 0 if no new findings, 1 if there are any.
@@ -22,28 +22,33 @@ This is a transitional gate while the codebase is being typed (Stage 5 of
 the TZ). Once mypy strict is clean, the baseline file can be deleted and
 this script replaced with a plain ``mypy --strict APP`` step.
 """
+
 from __future__ import annotations
 
 import argparse
-import re
 import subprocess
 import sys
 from pathlib import Path
 
-_LINE_NUM_RE = re.compile(r"(?P<prefix>^\S+?):(?P<lineno>\d+):(?P<rest>.*$)")
-
 
 def normalize(raw_line: str) -> str:
-    line = raw_line.replace("\\", "/").rstrip()
-    m = _LINE_NUM_RE.match(line)
-    if m:
-        return f"{m.group('prefix')}:LINE:{m.group('rest')}"
-    return line
+    # Delegate to the canonical implementation so this gate and the
+    # pre-commit hook always compare like-for-like with the baseline file.
+    from qa_mypy_baseline import normalize as _canonical
+
+    return _canonical(raw_line)
 
 
 def run_mypy(repo_root: Path, python_exe: str) -> tuple[str, str, int]:
-    cmd = [python_exe, "-m", "mypy", "APP",
-           "--ignore-missing-imports", "--strict", "--no-error-summary"]
+    cmd = [
+        python_exe,
+        "-m",
+        "mypy",
+        "APP",
+        "--ignore-missing-imports",
+        "--strict",
+        "--no-error-summary",
+    ]
     result = subprocess.run(
         cmd, cwd=str(repo_root), capture_output=True, text=True, encoding="utf-8"
     )
@@ -58,8 +63,7 @@ def load_baseline(path: Path) -> set[str]:
             "Run `python tools/qa_mypy_baseline.py` locally and commit the result.\n"
         )
         sys.exit(2)
-    return {line.strip() for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()}
+    return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
 
 
 def main() -> int:
@@ -83,8 +87,8 @@ def main() -> int:
         print(f"[mypy-gate] mypy crashed with exit code {rc}", file=sys.stderr)
         return rc
 
-    raw_lines = [l for l in stdout.splitlines() if l.strip()]
-    current = {normalize(l) for l in raw_lines}
+    raw_lines = [line for line in stdout.splitlines() if line.strip()]
+    current = {normalize(line) for line in raw_lines}
 
     new_findings = sorted(current - baseline)
     fixed_findings = sorted(baseline - current)
@@ -109,8 +113,10 @@ def main() -> int:
         return 1
 
     if fixed_findings:
-        print("\n[mypy-gate] info: some baseline findings no longer reproduce. "
-              "Consider trimming the baseline to keep it honest.")
+        print(
+            "\n[mypy-gate] info: some baseline findings no longer reproduce. "
+            "Consider trimming the baseline to keep it honest."
+        )
         for line in fixed_findings[:10]:
             print(f"  - {line}")
 
