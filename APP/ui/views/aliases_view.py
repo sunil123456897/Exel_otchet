@@ -189,7 +189,9 @@ def build_aliases_view(
         def _col(title: str) -> ft.DataColumn:
             # Runtime flet принимает Control в label (валидатор str_or_visible_control),
             # но стабы сужают до str | None — cast сохраняет жирный стиль заголовков.
-            return ft.DataColumn(cast(Any, ft.Text(title, weight=ft.FontWeight.BOLD, size=12)))
+            return ft.DataColumn(
+                label=cast(Any, ft.Text(title, weight=ft.FontWeight.BOLD, size=12))
+            )
 
         table_container.content = ft.DataTable(
             columns=[

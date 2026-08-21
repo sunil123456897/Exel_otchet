@@ -109,7 +109,7 @@ def _app_version() -> str:
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     try:
-        import APP  # type: ignore
+        import APP
 
         return getattr(APP, "__version__", "unknown")
     except Exception:
@@ -177,7 +177,7 @@ def _config_shape(config_path: Path) -> dict[str, Any]:
     if not config_path.is_file():
         return {}
 
-    def _shape(v: Any) -> str | list | dict:
+    def _shape(v: Any) -> str | list[Any] | dict[str, Any]:
         if isinstance(v, dict):
             return {str(k): _shape(val) for k, val in v.items()}
         if isinstance(v, list):
@@ -189,7 +189,10 @@ def _config_shape(config_path: Path) -> dict[str, Any]:
             data = yaml.load(f) or {}
     except Exception as e:
         return {"_error": f"could not parse: {e}"}
-    return _shape(data) if isinstance(data, dict) else {"_type": type(data).__name__}
+    if isinstance(data, dict):
+        res = _shape(data)
+        return res if isinstance(res, dict) else {"_root": res}
+    return {"_type": type(data).__name__}
 
 
 def _db_schema(db_path: Path) -> dict[str, Any]:
@@ -227,7 +230,7 @@ def _anonymised_log_tail(log_path: Path, n: int = 50) -> list[str]:
         from core.shared.path_scrub import scrub_path
     except Exception:
 
-        def scrub_path(s: str) -> str:  # type: ignore[no-redef]
+        def scrub_path(s: str) -> str:
             return s
 
     amount_re = re.compile(r"\d{3,}[.,]\d{2}")

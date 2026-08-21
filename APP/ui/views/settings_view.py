@@ -52,7 +52,7 @@ def build_settings_view(
         width=260,
     )
 
-    def _save_settings(e: ft.ControlEvent) -> None:
+    def _save_settings() -> None:
         try:
             cfg.setdefault("paths", {})["master_file"] = master_path_field.value.strip()
             cfg.setdefault("paths", {})["output_dir"] = output_dir_field.value.strip()
@@ -67,10 +67,10 @@ def build_settings_view(
         except Exception as err:
             state.show_toast(f"Ошибка сохранения настроек: {err}", "error")
 
-    def _open_config_folder(e: ft.ControlEvent) -> None:
+    def _open_config_folder() -> None:
         bridge.open_folder(bridge.config_path.parent)
 
-    def _reset_defaults(e: ft.ControlEvent) -> None:
+    def _reset_defaults() -> None:
         master_path_field.value = "Master_Report.xlsx"
         output_dir_field.value = "output"
         backup_keep_field.value = "10"

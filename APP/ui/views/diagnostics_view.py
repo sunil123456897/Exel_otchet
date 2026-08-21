@@ -6,7 +6,7 @@ import platform
 import sys
 import flet as ft
 from ui.state import AppState
-from ui.theme import AppTheme, card_container, stat_card
+from ui.theme import AppTheme, _as_icon, card_container, stat_card
 from ui.bridge import BackendBridge
 
 
@@ -230,7 +230,7 @@ def _info_chip(title: str, val: str, icon: str) -> ft.Container:
     return ft.Container(
         content=ft.Row(
             controls=[
-                ft.Icon(icon, size=15, color=AppTheme.PRIMARY),
+                ft.Icon(_as_icon(icon), size=15, color=AppTheme.PRIMARY),
                 ft.Column(
                     controls=[
                         ft.Text(title, size=10, color=ft.Colors.GREY_500),
