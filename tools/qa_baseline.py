@@ -34,6 +34,7 @@ Token audit (MR-0006):
 * scans test fixtures and tools for accidental token-shaped strings;
 * reports presence/absence — never the token value.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -60,8 +61,13 @@ def _run(cmd: list[str], cwd: Path | None = None, timeout: int = 600) -> tuple[i
     """Run *cmd* and return ``(rc, stdout, stderr)`` as text."""
     try:
         r = subprocess.run(
-            cmd, cwd=str(cwd or REPO_ROOT), capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=timeout,
+            cmd,
+            cwd=str(cwd or REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired as e:
         return 124, "", f"timeout after {timeout}s: {e}"
@@ -72,7 +78,7 @@ def _git_sha() -> dict[str, str]:
     rc, out, _ = _run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"])
     rc_br, br, _ = _run(["git", "-C", str(REPO_ROOT), "rev-parse", "--abbrev-ref", "HEAD"])
     rc_dirty, dirty_out, _ = _run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"])
-    dirty_lines = [l for l in dirty_out.splitlines() if l.strip()]
+    dirty_lines = [line for line in dirty_out.splitlines() if line.strip()]
     return {
         "sha": out.strip() if rc == 0 else "unknown",
         "branch": br.strip() if rc_br == 0 else "unknown",
@@ -146,10 +152,17 @@ def _compileall_check() -> dict[str, Any]:
 def _mypy_strict() -> dict[str, Any]:
     """Run mypy and report counts (stdout = findings, stderr = tool errors)."""
     start = time.perf_counter()
-    cmd = [sys.executable, "-m", "mypy", "APP",
-           "--ignore-missing-imports", "--strict", "--no-error-summary"]
+    cmd = [
+        sys.executable,
+        "-m",
+        "mypy",
+        "APP",
+        "--ignore-missing-imports",
+        "--strict",
+        "--no-error-summary",
+    ]
     rc, out, err = _run(cmd, timeout=300)
-    findings = [l for l in out.splitlines() if l.strip()]
+    findings = [line for line in out.splitlines() if line.strip()]
     # How many distinct normalized findings (matching ci_mypy_check.py logic).
     line_re = re.compile(r"(?P<prefix>^\S+?):(?P<lineno>\d+):(?P<rest>.*$)")
     normalized: set[str] = set()
@@ -170,8 +183,17 @@ def _pytest_collect_only() -> dict[str, Any]:
     """Fast test count without running them."""
     start = time.perf_counter()
     rc, out, err = _run(
-        [sys.executable, "-m", "pytest", "tests",
-         "--collect-only", "-q", "-p", "no:cacheprovider", "--no-header"],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests",
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--no-header",
+        ],
         timeout=120,
         cwd=REPO_ROOT,
     )
@@ -183,7 +205,7 @@ def _pytest_collect_only() -> dict[str, Any]:
         if m:
             collected = int(m.group(1))
             break
-    errors = [l for l in (out + err).splitlines() if "error" in l.lower()]
+    errors = [line for line in (out + err).splitlines() if "error" in line.lower()]
     return {
         "collected": collected,
         "exit_code": rc,
@@ -207,23 +229,30 @@ def _pytest_full() -> dict[str, Any]:
     # Probe for pytest-cov without modifying the venv.
     probe = subprocess.run(
         [sys.executable, "-c", "import pytest_cov; print('ok')"],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     cov_available = probe.returncode == 0
 
-    cmd = [sys.executable, "-m", "pytest", "tests",
-           "-q", "--tb=short", "-p", "no:cacheprovider"]
+    cmd = [sys.executable, "-m", "pytest", "tests", "-q", "--tb=short", "-p", "no:cacheprovider"]
     if cov_available:
         cmd += ["--cov=APP", "--cov-report=term-missing", "--cov-branch"]
 
     try:
         r = subprocess.run(
-            cmd, cwd=str(REPO_ROOT), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", env=env, timeout=900,
+            cmd,
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=900,
         )
     except subprocess.TimeoutExpired:
         return {"timed_out": True, "duration_sec": 900, "pytest_cov_available": cov_available}
-    out, err, rc = r.stdout, r.stderr, r.returncode
+    out, rc = r.stdout, r.returncode
 
     def _grab(pattern: str, default: Any = None) -> Any:
         m = re.search(pattern, out)
@@ -258,8 +287,7 @@ def _pytest_full() -> dict[str, Any]:
         if m:
             reason = m.group(1).strip()[:60]
             skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
-    summary["skip_reasons_top"] = dict(sorted(skip_reasons.items(),
-                                              key=lambda kv: -kv[1])[:10])
+    summary["skip_reasons_top"] = dict(sorted(skip_reasons.items(), key=lambda kv: -kv[1])[:10])
     return summary
 
 
@@ -276,11 +304,15 @@ def _timing_measurements(python_exe: str) -> dict[str, Any]:
     The Stage 8 SLA discussion uses these numbers as floor estimates.
     """
     rc, out, err = _run(
-        [python_exe, "-c",
-         "import time, sys; sys.path.insert(0, '.'); "
-         "t=time.perf_counter(); import APP; "
-         "print(f'import_APP_ms={(time.perf_counter()-t)*1000:.1f}')"],
-        cwd=str(REPO_ROOT), timeout=30,
+        [
+            python_exe,
+            "-c",
+            "import time, sys; sys.path.insert(0, '.'); "
+            "t=time.perf_counter(); import APP; "
+            "print(f'import_APP_ms={(time.perf_counter()-t)*1000:.1f}')",
+        ],
+        cwd=str(REPO_ROOT),
+        timeout=30,
     )
     m = re.search(r"import_APP_ms=([\d.]+)", out)
     return {
@@ -303,8 +335,7 @@ def _token_audit() -> dict[str, Any]:
     token_path = REPO_ROOT / ".github_token"
     audit["local_github_token_present"] = token_path.exists()
     if token_path.exists():
-        rc, out, _ = _run(["git", "-C", str(REPO_ROOT), "check-ignore", "-v",
-                           str(token_path)])
+        rc, out, _ = _run(["git", "-C", str(REPO_ROOT), "check-ignore", "-v", str(token_path)])
         audit["github_token_gitignored"] = rc == 0
         audit["github_token_ignore_rule"] = out.strip() if rc == 0 else "NOT IGNORED"
 
@@ -317,8 +348,16 @@ def _token_audit() -> dict[str, Any]:
         for path in d.rglob("*"):
             if not path.is_file():
                 continue
-            if path.suffix.lower() in {".pyc", ".png", ".jpg", ".jpeg", ".xlsx",
-                                       ".xls", ".db", ".sqlite"}:
+            if path.suffix.lower() in {
+                ".pyc",
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".xlsx",
+                ".xls",
+                ".db",
+                ".sqlite",
+            }:
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
@@ -364,26 +403,30 @@ def build_report(python_exe: str, full: bool) -> dict[str, Any]:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--python", default=sys.executable,
-                   help="python interpreter to run sub-tools with")
-    p.add_argument("--full", action="store_true",
-                   help="run the full pytest suite with coverage (slow)")
-    p.add_argument("--out", default=str(REPO_ROOT / "baseline_report.json"),
-                   help="output JSON path (default: ./baseline_report.json)")
-    p.add_argument("--pretty", action="store_true",
-                   help="pretty-print JSON")
+    p.add_argument(
+        "--python", default=sys.executable, help="python interpreter to run sub-tools with"
+    )
+    p.add_argument(
+        "--full", action="store_true", help="run the full pytest suite with coverage (slow)"
+    )
+    p.add_argument(
+        "--out",
+        default=str(REPO_ROOT / "baseline_report.json"),
+        help="output JSON path (default: ./baseline_report.json)",
+    )
+    p.add_argument("--pretty", action="store_true", help="pretty-print JSON")
     args = p.parse_args()
 
     start = time.perf_counter()
-    print(f"[baseline] mode={'full' if args.full else 'quick'} "
-          f"python={args.python}", file=sys.stderr)
+    print(
+        f"[baseline] mode={'full' if args.full else 'quick'} python={args.python}", file=sys.stderr
+    )
     report = build_report(args.python, full=args.full)
     report["total_duration_sec"] = round(time.perf_counter() - start, 2)
 
     out_path = Path(args.out)
     out_path.write_text(
-        json.dumps(report, indent=2 if args.pretty else None, ensure_ascii=False,
-                   sort_keys=True),
+        json.dumps(report, indent=2 if args.pretty else None, ensure_ascii=False, sort_keys=True),
         encoding="utf-8",
     )
     print(f"[baseline] wrote {out_path} ({out_path.stat().st_size} bytes)")
@@ -391,22 +434,24 @@ def main() -> int:
 
     # Surface key facts for the human reader without dumping the JSON.
     print(f"[baseline] app_version={report['app_version']}")
-    print(f"[baseline] git sha={report['git']['sha'][:12]} "
-          f"branch={report['git']['branch']}")
+    print(f"[baseline] git sha={report['git']['sha'][:12]} branch={report['git']['branch']}")
     if args.full and "pytest" in report:
         pt = report["pytest"]
-        print(f"[baseline] pytest: passed={pt.get('passed')} "
-              f"failed={pt.get('failed')} skipped={pt.get('skipped')} "
-              f"coverage={pt.get('coverage_total_pct')}%")
-    print(f"[baseline] mypy normalized findings: "
-          f"{report['mypy_strict']['normalized_distinct']}")
+        print(
+            f"[baseline] pytest: passed={pt.get('passed')} "
+            f"failed={pt.get('failed')} skipped={pt.get('skipped')} "
+            f"coverage={pt.get('coverage_total_pct')}%"
+        )
+    print(f"[baseline] mypy normalized findings: {report['mypy_strict']['normalized_distinct']}")
     print(f"[baseline] ruff clean: {report['ruff']['clean']}")
     print(f"[baseline] compileall success: {report['compileall']['success']}")
     ta = report["token_audit"]
-    print(f"[baseline] token audit: local_token_present="
-          f"{ta['local_github_token_present']} "
-          f"gitignored={ta.get('github_token_gitignored')} "
-          f"fixture_hits={ta['token_shaped_string_count']}")
+    print(
+        f"[baseline] token audit: local_token_present="
+        f"{ta['local_github_token_present']} "
+        f"gitignored={ta.get('github_token_gitignored')} "
+        f"fixture_hits={ta['token_shaped_string_count']}"
+    )
 
     # Non-zero exit only if a hard gate fails. The caller (CI) decides what
     # to do with the report; this tool is descriptive, not a gate.

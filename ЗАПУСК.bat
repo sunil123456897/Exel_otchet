@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 setlocal EnableExtensions
 chcp 65001 >nul
 
@@ -99,25 +99,11 @@ call :log "Python too old: %PYVER%"
 set "FAIL_MESSAGE=Python %PYVER% is too old. Install Python 3.12 or newer from python.org and tick 'Add Python to PATH'."
 goto fail
 
-:tkinter_missing
-call :log "tkinter is missing from this Python"
-set "FAIL_MESSAGE=tkinter (the GUI toolkit) is missing from this Python. Reinstall Python from python.org with 'tcl/tk and IDLE' enabled, then re-run."
-goto fail
-
 :python_ok
 
 :: Verify the interpreter is new enough. README/pyproject require Python 3.12+
-:: (py312 target; some runtime helpers use 3.12 APIs with graceful
-:: degradation). On a clean PC with an old Python, failing here with a clear
-:: message is far better than a cryptic TypeError at the GUI preflight step.
 "%PYTHON_CMD%" -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
 if errorlevel 1 goto python_too_old
-
-:: tkinter ships WITH Python (it is not pip-installable). If it is missing the
-:: interpreter was installed without tcl/tk — say so explicitly instead of
-:: letting pip "succeed" and then failing cryptically at the GUI preflight.
-"%PYTHON_CMD%" -c "import tkinter" >nul 2>&1
-if errorlevel 1 goto tkinter_missing
 
 call :step "Step 2/5. Checking pip"
 "%PYTHON_CMD%" -m pip --version >> "%LOGFILE%" 2>&1
@@ -133,7 +119,7 @@ call :step "Step 3/5. Checking packaging tools"
 if errorlevel 1 goto tool_upgrade_failed
 
 call :step "Step 4/5. Checking libraries"
-"%PYTHON_CMD%" -c "import tkinter, openpyxl, yaml, ruamel.yaml, tkcalendar, pyxlsb, pydantic, python_calamine" >> "%LOGFILE%" 2>&1
+"%PYTHON_CMD%" -c "import flet, openpyxl, yaml, ruamel.yaml, pyxlsb, pydantic, python_calamine" >> "%LOGFILE%" 2>&1
 if errorlevel 1 goto install_requirements
 goto after_requirements
 

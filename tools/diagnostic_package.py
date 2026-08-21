@@ -35,12 +35,12 @@ Usage::
     python tools/diagnostic_package.py
     python tools/diagnostic_package.py --out C:\\Users\\me\\diag.zip
 """
+
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
 import re
 import sys
 import zipfile
@@ -110,6 +110,7 @@ def _app_version() -> str:
         sys.path.insert(0, str(REPO_ROOT))
     try:
         import APP  # type: ignore
+
         return getattr(APP, "__version__", "unknown")
     except Exception:
         return "unknown"
@@ -118,10 +119,10 @@ def _app_version() -> str:
 def _python_and_deps() -> dict[str, str]:
     """Python version + a small allowlist of dependency versions."""
     out: dict[str, str] = {"python": sys.version.split()[0]}
-    for dist in ("openpyxl", "pydantic", "python-calamine", "ruamel.yaml",
-                 "Pillow", "tkcalendar"):
+    for dist in ("openpyxl", "pydantic", "python-calamine", "ruamel.yaml", "Pillow", "tkcalendar"):
         try:
             import importlib.metadata as md
+
             out[dist] = md.version(dist)
         except Exception:
             out[dist] = "not installed"
@@ -136,6 +137,7 @@ def _path_availability(config_path: Path) -> list[dict[str, Any]]:
     etc. are generic).
     """
     from ruamel.yaml import YAML
+
     yaml = YAML()
     out: list[dict[str, Any]] = []
     if not config_path.is_file():
@@ -152,11 +154,13 @@ def _path_availability(config_path: Path) -> list[dict[str, Any]]:
         if not val:
             continue
         p = Path(str(val))
-        out.append({
-            "key": key,
-            "exists": p.exists(),
-            "type": "dir" if p.is_dir() else "file" if p.is_file() else "missing",
-        })
+        out.append(
+            {
+                "key": key,
+                "exists": p.exists(),
+                "type": "dir" if p.is_dir() else "file" if p.is_file() else "missing",
+            }
+        )
     return out
 
 
@@ -168,6 +172,7 @@ def _config_shape(config_path: Path) -> dict[str, Any]:
     "timeout": 30.0}}``.
     """
     from ruamel.yaml import YAML
+
     yaml = YAML()
     if not config_path.is_file():
         return {}
@@ -192,18 +197,16 @@ def _db_schema(db_path: Path) -> dict[str, Any]:
     if not db_path.is_file():
         return {"present": False}
     import sqlite3
+
     try:
         conn = sqlite3.connect(db_path)
         tables: dict[str, list[str]] = {}
-        for (name,) in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall():
+        for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
             cols = [row[1] for row in conn.execute(f"PRAGMA table_info('{name}')").fetchall()]
             tables[name] = cols
         # Row counts only (no values).
         counts = {
-            name: conn.execute(f"SELECT COUNT(*) FROM '{name}'").fetchone()[0]
-            for name in tables
+            name: conn.execute(f"SELECT COUNT(*) FROM '{name}'").fetchone()[0] for name in tables
         }
         conn.close()
         return {"present": True, "tables": tables, "row_counts": counts}
@@ -223,6 +226,7 @@ def _anonymised_log_tail(log_path: Path, n: int = 50) -> list[str]:
     try:
         from core.shared.path_scrub import scrub_path
     except Exception:
+
         def scrub_path(s: str) -> str:  # type: ignore[no-redef]
             return s
 
@@ -273,8 +277,7 @@ def build_diagnostic_package(
         "config_shape": _config_shape(config_path),
         "db_schema": _db_schema(db_path),
         "log_tails": {
-            str(p.relative_to(root)): _anonymised_log_tail(p)
-            for p in logs if p.is_file()
+            str(p.relative_to(root)): _anonymised_log_tail(p) for p in logs if p.is_file()
         },
     }
 
@@ -307,12 +310,15 @@ def _scrub_manifest_strings(obj: Any) -> Any:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", default=str(REPO_ROOT / "diagnostic_package.zip"),
-                   help="output ZIP path")
-    p.add_argument("--scan", action="store_true",
-                   help="after building, scan the ZIP for forbidden patterns")
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--out", default=str(REPO_ROOT / "diagnostic_package.zip"), help="output ZIP path"
+    )
+    p.add_argument(
+        "--scan", action="store_true", help="after building, scan the ZIP for forbidden patterns"
+    )
     args = p.parse_args()
 
     out_path = Path(args.out)

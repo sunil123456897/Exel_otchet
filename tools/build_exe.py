@@ -36,6 +36,7 @@ Usage:
 First run downloads the MinGW64 gcc Nuitka needs (~150 MB, cached in
 ``%LocalAppData%\\Nuitka``); subsequent builds reuse it and the ccache.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -77,7 +78,9 @@ _EXCLUDES = (
 
 def _read_version() -> str:
     """Pull ``__version__`` from APP/__init__.py (the single source of truth)."""
-    match = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', _VERSION_FILE.read_text(encoding="utf-8"))
+    match = re.search(
+        r'__version__\s*=\s*["\']([^"\']+)["\']', _VERSION_FILE.read_text(encoding="utf-8")
+    )
     return match.group(1) if match else "0.0"
 
 
@@ -95,10 +98,16 @@ def _check_nuitka() -> None:
 def _build_argv(output_dir: Path, keep_console: bool) -> list[str]:
     argv = [
         sys.executable,
-        "-m", "nuitka",
+        "-m",
+        "nuitka",
         "--standalone",
         "--include-package=core",
-        "--enable-plugin=tk-inter",
+        "--include-package=ui",
+        "--include-package=flet",
+        "--include-package=flet_core",
+        "--include-package=flet_runtime",
+        "--include-package-data=flet",
+        "--include-package-data=flet_runtime",
         f"--output-dir={output_dir}",
         # Auto-download MinGW64 gcc on first build instead of prompting.
         "--assume-yes-for-downloads",
@@ -163,7 +172,9 @@ def _compile_updater(output_dir: Path) -> Path:
     Returns the ``update_exe.dist`` directory holding ``updater.exe``.
     """
     argv = [
-        sys.executable, "-m", "nuitka",
+        sys.executable,
+        "-m",
+        "nuitka",
         "--standalone",
         f"--output-dir={output_dir}",
         "--output-filename=updater.exe",
@@ -203,14 +214,20 @@ def _merge_updater(updater_dist: Path, dist: Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--console", action="store_true",
-                        help="keep a console window (for debugging launch issues)")
-    parser.add_argument("--zip", action="store_true",
-                        help="also produce a distributable .zip of the build")
-    parser.add_argument("--clean", action="store_true",
-                        help="remove the output directory before building")
-    parser.add_argument("--output", default=str(_ROOT / "build_exe"),
-                        help="output directory (default: <repo>/build_exe)")
+    parser.add_argument(
+        "--console", action="store_true", help="keep a console window (for debugging launch issues)"
+    )
+    parser.add_argument(
+        "--zip", action="store_true", help="also produce a distributable .zip of the build"
+    )
+    parser.add_argument(
+        "--clean", action="store_true", help="remove the output directory before building"
+    )
+    parser.add_argument(
+        "--output",
+        default=str(_ROOT / "build_exe"),
+        help="output directory (default: <repo>/build_exe)",
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output).resolve()
@@ -245,8 +262,10 @@ def main() -> int:
     print()
     print("=" * 60)
     print(f"[build_exe] SUCCESS — {exe}")
-    print(f"[build_exe] dist size: {_dist_size_mb(dist):.1f} MB  "
-          f"({sum(1 for _ in dist.rglob('*') if _.is_file())} files)")
+    print(
+        f"[build_exe] dist size: {_dist_size_mb(dist):.1f} MB  "
+        f"({sum(1 for _ in dist.rglob('*') if _.is_file())} files)"
+    )
     print("=" * 60)
 
     # Drop the friendly launcher into the dist so the portable folder has a
@@ -292,16 +311,16 @@ def main() -> int:
         write_license(expiry)
         shutil.copyfile(license_src, dist / ".license")
         license_src.unlink(missing_ok=True)  # don't leave it in the source tree
-        print(f"[build_exe] trial license written -> {dist / '.license'} "
-              f"(expires {expiry:%Y-%m-%d})")
+        print(
+            f"[build_exe] trial license written -> {dist / '.license'} (expires {expiry:%Y-%m-%d})"
+        )
     except Exception as e:
         print(f"[build_exe] WARNING: could not write trial license: {e}")
         print("            The exe will start in VIEW-ONLY mode without a .license!")
 
     if args.zip:
         archive = _make_zip(output_dir, version)
-        print(f"[build_exe] zip: {archive} "
-              f"({archive.stat().st_size / (1024 * 1024):.1f} MB)")
+        print(f"[build_exe] zip: {archive} ({archive.stat().st_size / (1024 * 1024):.1f} MB)")
 
     print()
     print("The dist folder is the PROGRAM ONLY. It has no data by design.")

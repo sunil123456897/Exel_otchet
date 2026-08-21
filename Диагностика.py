@@ -22,6 +22,7 @@
 Ничего не удаляет без бэкапа; данные сотрудников и настройки не трогает.
 Все тяжёлые операции — по подтверждению (по умолчанию YES = делать).
 """
+
 from __future__ import annotations
 
 import json
@@ -108,7 +109,10 @@ def check_version(rep: dict) -> None:
         try:
             r = subprocess.run(
                 ["git", "rev-parse", "HEAD"],
-                cwd=str(ROOT), capture_output=True, text=True, timeout=10,
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             if r.returncode == 0:
                 sha = r.stdout.strip()[:12]
@@ -209,8 +213,7 @@ def check_config_and_data(rep: dict) -> None:
     rep["data"]["rsch_configured_count"] = len(configured)
     rep["data"]["rsch_configured_existing"] = len(existing_cfg)
     ok("РСЧ в config (всего)", len(configured))
-    ok("РСЧ в config (существуют)", len(existing_cfg),
-       good=bool(existing_cfg))
+    ok("РСЧ в config (существуют)", len(existing_cfg), good=bool(existing_cfg))
     for p in configured:
         mark = "✓" if p.exists() else "✗"
         out(f"      {mark} {p}")
@@ -218,8 +221,7 @@ def check_config_and_data(rep: dict) -> None:
     rsch_dir = ROOT / "рсч всех"
     rsch_files = sorted(rsch_dir.glob("*.xlsx")) if rsch_dir.exists() else []
     rep["data"]["rsch_dir_count"] = len(rsch_files)
-    ok("папка «рсч всех»", f"{len(rsch_files)} файлов (ориентир)",
-       good=None)
+    ok("папка «рсч всех»", f"{len(rsch_files)} файлов (ориентир)", good=None)
 
     # Источники для smoke-тестов: сначала configured+existing, иначе папка.
     if existing_cfg:
@@ -233,10 +235,14 @@ def check_config_and_data(rep: dict) -> None:
     # Master + шаблон.
     master = ROOT / "Master_Report.xlsx"
     ok("Master_Report.xlsx", "есть" if master.exists() else "НЕТ", good=master.exists())
-    rep["data"]["master_report"] = master.exists()
-    rsch_tpl = APP / "РСЧ" / "шаблон отчета.xlsx"
-    ok("шаблон РСЧ", "есть" if rsch_tpl.exists() else "НЕТ (исп. встроенный)",
-       good=rsch_tpl.exists())
+    rsch_tpl = ROOT / "РСЧ" / "шаблон отчета.xlsx"
+    if not rsch_tpl.exists():
+        rsch_tpl = APP / "РСЧ" / "шаблон отчета.xlsx"
+    ok(
+        "шаблон РСЧ",
+        "есть" if rsch_tpl.exists() else "НЕТ (исп. встроенный)",
+        good=rsch_tpl.exists(),
+    )
     rep["data"]["rsch_template"] = rsch_tpl.exists()
 
 
@@ -246,10 +252,17 @@ def check_config_and_data(rep: dict) -> None:
 def check_network(rep: dict) -> None:
     section("6. СЕТЕВЫЕ ДИСКИ")
     rep["network"] = {}
-    letters = (cfg_get_drive_letters() or ["Q", "Z"])
+    letters = cfg_get_drive_letters() or ["Q", "Z"]
+    try:
+        sys.path.insert(0, str(APP))
+        from core.infra.utils import path_exists_with_timeout
+    except Exception:
+        path_exists_with_timeout = os.path.exists  # fallback без APP на sys.path
     for letter in letters:
         drive = f"{letter}:\\"
-        exists = os.path.exists(drive)
+        # Таймаутный exists: зависшая шара не должна вешать диагностику
+        # на SMB-таймаут.
+        exists = path_exists_with_timeout(drive)
         rep["network"][drive] = exists
         ok(drive, "доступен" if exists else "НЕ доступен", good=exists)
 
@@ -291,9 +304,17 @@ def check_db(rep: dict, do_clean: bool) -> None:
         ok("integrity_check", integrity, good=(integrity == "ok"))
         rep["db"]["integrity"] = integrity
         # Кол-во записей.
-        for t in ("sessions", "source_files", "staging_data", "template_errors",
-                  "consolidated_results", "row_cache", "file_cache",
-                  "discovery_cache", "customer_aliases"):
+        for t in (
+            "sessions",
+            "source_files",
+            "staging_data",
+            "template_errors",
+            "consolidated_results",
+            "row_cache",
+            "file_cache",
+            "discovery_cache",
+            "customer_aliases",
+        ):
             try:
                 n = conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
                 counts[t] = n
@@ -331,8 +352,9 @@ def check_db(rep: dict, do_clean: bool) -> None:
             from core.infra.session_repo import SessionRepository
 
             repo = SessionRepository(
-                str(db_path), str(APP / "db_schema.sql"),
-                {"database": {"use_wal": False}},
+                str(db_path),
+                str(APP / "db_schema.sql"),
+                {},
             )
             deleted = repo.purge_old_sessions(max_age_days=30)
             repo.close()
@@ -347,8 +369,11 @@ def check_db(rep: dict, do_clean: bool) -> None:
             conn.execute("VACUUM")
             conn.close()
             size_after = db_path.stat().st_size
-            ok("размер ПОСЛЕ VACUUM", f"{size_after / 1024 / 1024:.1f} МБ "
-              f"(−{(size_before - size_after) / 1024 / 1024:.1f} МБ)")
+            ok(
+                "размер ПОСЛЕ VACUUM",
+                f"{size_after / 1024 / 1024:.1f} МБ "
+                f"(−{(size_before - size_after) / 1024 / 1024:.1f} МБ)",
+            )
             rep["db"]["size_after_mb"] = round(size_after / 1024 / 1024, 1)
         except Exception as e:
             ok("VACUUM", f"ошибка: {e}", good=False)
@@ -417,8 +442,13 @@ def smoke_rsch_period(rep: dict, do_period: bool) -> None:
         out("  ⏳ ждите до 10 минут (сборка по сети идёт долго)...")
         t0 = time.monotonic()
         app_ctl.run_rsch_report_period(
-            rsch_sources, out_path, start, end, on_complete,
-            on_progress=on_progress, on_current_file=on_current_file,
+            rsch_sources,
+            out_path,
+            start,
+            end,
+            on_complete,
+            on_progress=on_progress,
+            on_current_file=on_current_file,
         )
         deadline = time.monotonic() + 600
         while not done.is_set() and time.monotonic() < deadline:
@@ -428,10 +458,14 @@ def smoke_rsch_period(rep: dict, do_period: bool) -> None:
             app_ctl.shutdown()
         except Exception:
             pass
-        ok("полное время", f"{elapsed:.1f} с ({elapsed/60:.1f} мин)")
-        ok("результат", "УСПЕХ" if box.get("ok") else
-           ("ТАЙМАУТ (не дождались)" if not done.is_set() else "ОШИБКА"),
-           good=bool(box.get("ok")))
+        ok("полное время", f"{elapsed:.1f} с ({elapsed / 60:.1f} мин)")
+        ok(
+            "результат",
+            "УСПЕХ"
+            if box.get("ok")
+            else ("ТАЙМАУТ (не дождались)" if not done.is_set() else "ОШИБКА"),
+            good=bool(box.get("ok")),
+        )
         ok("сообщение", str(box.get("msg", ""))[:200])
         ok("файл создан", out_path.exists(), good=out_path.exists())
         ok("прогресс-меток", len(marks))
@@ -510,9 +544,7 @@ def main() -> int:
 
     # Запись отчётов.
     REPORT_TXT.write_text("\n".join(_lines), encoding="utf-8")
-    REPORT_JSON.write_text(
-        json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    REPORT_JSON.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
 
     out("")
     out("Сделано. Можете закрыть это окно.")
