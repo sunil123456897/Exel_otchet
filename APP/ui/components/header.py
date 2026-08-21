@@ -21,7 +21,7 @@ def build_header(
         version = __version__
 
     # Network status badges
-    network_chips = []
+    network_chips: list[ft.Control] = []
     for drive, is_online in state.network_drive_status.items():
         color = AppTheme.SUCCESS if is_online else ft.Colors.GREY_500
         icon = ft.Icons.CHECK_CIRCLE if is_online else ft.Icons.CLOUD_OFF

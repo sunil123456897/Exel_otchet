@@ -296,7 +296,8 @@ class BackendBridge:
         try:
             conn_mgr = getattr(self.app_ctl.persistence, "connection_manager", None)
             if conn_mgr:
-                return conn_mgr.check_integrity()
+                ok, message = conn_mgr.check_integrity()
+                return bool(ok), str(message)
             return True, "OK"
         except Exception as e:
             return False, str(e)
@@ -414,7 +415,7 @@ class BackendBridge:
 
         self.state.start_operation("Универсальная сверка таблиц")
 
-        def _task():
+        def _task() -> None:
             try:
                 import datetime as _dt_u
                 from core.infra.universal_mapper import (

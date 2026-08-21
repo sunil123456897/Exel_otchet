@@ -266,15 +266,18 @@ def _inspect_excel(
             if not rows:
                 return sheet_names, [], []
 
-            raw_headers = rows[0]
+            raw_headers_row = rows[0]
             headers = [
                 str(h).strip() if h is not None else f"Колонка {i + 1}"
-                for i, h in enumerate(raw_headers)
+                for i, h in enumerate(raw_headers_row)
             ]
             sample_rows = []
-            for r in rows[1:6]:
+            for sample_row in rows[1:6]:
                 sample_rows.append(
-                    {headers[i]: r[i] if i < len(r) else "" for i in range(len(headers))}
+                    {
+                        headers[i]: sample_row[i] if i < len(sample_row) else ""
+                        for i in range(len(headers))
+                    }
                 )
             return sheet_names, headers, sample_rows
         finally:
@@ -710,7 +713,7 @@ def export_universal_reconciliation_to_excel(
         ws_summary["A1"].font = f_title
         ws_summary.row_dimensions[1].height = 28
 
-        kpis = [
+        kpis: List[Tuple[str, Any]] = [
             ("Файл А (Исходный)", result.file_a_name),
             ("Файл Б (Контрольный)", result.file_b_name),
             ("Всего строк в Файле А", result.total_rows_a),

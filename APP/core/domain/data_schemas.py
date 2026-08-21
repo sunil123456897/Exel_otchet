@@ -74,6 +74,7 @@ class FinancialRowSchema(BaseModel):
         try:
             from core.domain.utils_helpers import to_decimal as parse_dec
 
-            return parse_dec(v)
+            parsed = parse_dec(v)
+            return parsed if isinstance(parsed, Decimal) else Decimal("0.00")
         except Exception:
             return Decimal("0.00")

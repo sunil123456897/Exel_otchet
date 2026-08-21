@@ -8,8 +8,13 @@ Principles:
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, cast
 import flet as ft
+
+
+def _as_icon(name: str | ft.IconData) -> ft.IconData:
+    """Flet принимает строковые имена иконок в рантайме; стабы требуют IconData."""
+    return cast(ft.IconData, name)
 
 
 class AppTheme:
@@ -122,7 +127,7 @@ def card_container(
     if icon:
         header_controls.append(
             ft.Container(
-                content=ft.Icon(icon, size=16, color=AppTheme.PRIMARY),
+                content=ft.Icon(_as_icon(icon), size=16, color=AppTheme.PRIMARY),
                 padding=ft.Padding.all(6),
                 border_radius=6,
                 bgcolor=ft.Colors.with_opacity(0.1, AppTheme.PRIMARY),
@@ -209,7 +214,7 @@ def status_badge(
 
     row_controls: list[ft.Control] = []
     if chosen_icon:
-        row_controls.append(ft.Icon(chosen_icon, size=12, color=fg))
+        row_controls.append(ft.Icon(_as_icon(chosen_icon), size=12, color=fg))
     row_controls.append(ft.Text(text, size=11, weight=ft.FontWeight.W_600, color=fg))
 
     return ft.Container(
@@ -245,7 +250,7 @@ def stat_card(
                         ft.Text(
                             title, size=12, weight=ft.FontWeight.W_500, color=ft.Colors.GREY_500
                         ),
-                        ft.Icon(icon or ft.Icons.INSIGHTS, size=16, color=accent_color)
+                        ft.Icon(_as_icon(icon), size=16, color=accent_color)
                         if icon
                         else ft.Container(),
                     ],

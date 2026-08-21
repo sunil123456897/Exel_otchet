@@ -29,7 +29,8 @@ def preflight_gui_imports() -> type[Any]:
     import flet as ft  # noqa: F401
     from ui.app import main as flet_main
 
-    return flet_main
+    entry: type[Any] = flet_main
+    return entry
 
 
 def _enable_dpi_awareness() -> None:
