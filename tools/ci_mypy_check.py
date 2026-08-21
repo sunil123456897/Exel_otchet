@@ -55,14 +55,15 @@ def run_mypy(repo_root: Path, python_exe: str) -> tuple[str, str, int]:
     return result.stdout, result.stderr, result.returncode
 
 
-def load_baseline(path: Path) -> set[str]:
+def load_baseline(path: Path) -> set[str] | None:
+    """Return the baseline set, or None for zero-tolerance mode.
+
+    The codebase reached mypy --strict = 0, so the baseline is obsolete.
+    When the file is absent the gate fails on ANY finding. A legacy
+    baseline (old installations mid-update) still relaxes to delta mode.
+    """
     if not path.exists():
-        # No baseline = every finding is new. Refuse to pass silently.
-        sys.stderr.write(
-            f"[mypy-gate] baseline file missing: {path}\n"
-            "Run `python tools/qa_mypy_baseline.py` locally and commit the result.\n"
-        )
-        sys.exit(2)
+        return None
     return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
 
 
@@ -89,6 +90,16 @@ def main() -> int:
 
     raw_lines = [line for line in stdout.splitlines() if line.strip()]
     current = {normalize(line) for line in raw_lines}
+
+    if baseline is None:
+        # Zero-tolerance: the codebase is mypy --strict clean.
+        if current:
+            print(f"[mypy-gate] FAIL — {len(current)} mypy --strict error(s); baseline is retired:")
+            for line in sorted(current)[:50]:
+                print(f"  {line}")
+            return 1
+        print("[mypy-gate] PASS — mypy --strict clean (zero-tolerance mode).")
+        return 0
 
     new_findings = sorted(current - baseline)
     fixed_findings = sorted(baseline - current)

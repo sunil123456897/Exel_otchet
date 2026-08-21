@@ -60,17 +60,21 @@ def main() -> int:
         print("[pre-commit] ruff failed.")
         return ruff.returncode
 
-    print("=== [3/3] mypy: baseline mode ===")
+    print("=== [3/3] mypy: strict gate ===")
     mypy = _run([py, "-m", "mypy", str(APP_DIR),
                  "--ignore-missing-imports", "--strict", "--no-error-summary"])
     current_lines = _normalise(mypy.stdout + mypy.stderr)
 
     if not BASELINE.exists():
-        BASELINE.write_text(
-            mypy.stdout + mypy.stderr, encoding="utf-8"
-        )
-        print(f"Baseline created: {BASELINE} ({len(current_lines)} issues)")
-        print("No errors blocked — baseline captured.")
+        # Zero-tolerance: the codebase is mypy --strict clean; any finding
+        # blocks the commit. The legacy baseline file, if present, still
+        # relaxes the gate to delta mode for old installations mid-update.
+        if current_lines:
+            print(f"=== BLOCKED: {len(current_lines)} mypy --strict error(s) ===")
+            for line in sorted(current_lines)[:50]:
+                print(line)
+            return 1
+        print("mypy: clean (zero-tolerance mode)")
         print("\n=== All pre-commit checks passed ===")
         return 0
 
