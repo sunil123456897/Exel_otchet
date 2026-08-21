@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, card_container, stat_card
@@ -38,7 +40,7 @@ def build_aliases_view(
         width=200,
     )
 
-    def _save_new_alias(e: ft.ControlEvent | None = None) -> None:
+    def _save_new_alias() -> None:
         m_val = master_input.value.strip() if master_input.value else ""
         r_val = rsch_input.value.strip() if rsch_input.value else ""
         n_val = notes_input.value.strip() if notes_input.value else ""
@@ -53,9 +55,13 @@ def build_aliases_view(
             notes_input.value = ""
             _refresh_table()
 
-    master_input.on_submit = lambda e: rsch_input.focus()
-    rsch_input.on_submit = lambda e: _save_new_alias()
-    notes_input.on_submit = lambda e: _save_new_alias()
+    def _focus_rsch() -> None:
+        if hasattr(page, "run_task"):
+            page.run_task(rsch_input.focus)
+
+    master_input.on_submit = _focus_rsch
+    rsch_input.on_submit = _save_new_alias
+    notes_input.on_submit = _save_new_alias
 
     add_btn = ft.Button(
         content="Добавить синоним",
@@ -126,7 +132,7 @@ def build_aliases_view(
                 else ft.Colors.TRANSPARENT
             )
 
-            def _delete_handler(aid=alias_id):
+            def _delete_handler(aid: int | None = alias_id) -> None:
                 if aid is not None and bridge.delete_alias(aid):
                     _refresh_table()
 
@@ -168,7 +174,7 @@ def build_aliases_view(
 
         return rows
 
-    def _refresh_table():
+    def _refresh_table() -> None:
         nonlocal aliases_list
         aliases_list = bridge.get_all_aliases()
         _update_table_control()
@@ -179,14 +185,19 @@ def build_aliases_view(
         _update_table_control()
         page.update()
 
-    def _update_table_control():
+    def _update_table_control() -> None:
+        def _col(title: str) -> ft.DataColumn:
+            # Runtime flet принимает Control в label (валидатор str_or_visible_control),
+            # но стабы сужают до str | None — cast сохраняет жирный стиль заголовков.
+            return ft.DataColumn(cast(Any, ft.Text(title, weight=ft.FontWeight.BOLD, size=12)))
+
         table_container.content = ft.DataTable(
             columns=[
-                ft.DataColumn(ft.Text("Имя в Мастер-отчете", weight=ft.FontWeight.BOLD, size=12)),
-                ft.DataColumn(ft.Text("", size=12)),
-                ft.DataColumn(ft.Text("Имя в РСЧ / Выписке", weight=ft.FontWeight.BOLD, size=12)),
-                ft.DataColumn(ft.Text("Примечание", weight=ft.FontWeight.BOLD, size=12)),
-                ft.DataColumn(ft.Text("Действия", weight=ft.FontWeight.BOLD, size=12)),
+                _col("Имя в Мастер-отчете"),
+                _col(""),
+                _col("Имя в РСЧ / Выписке"),
+                _col("Примечание"),
+                _col("Действия"),
             ],
             rows=_render_rows(),
             heading_row_height=36,
