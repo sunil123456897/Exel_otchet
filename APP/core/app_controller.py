@@ -42,6 +42,7 @@ from core.domain.interfaces import (
     ILogicService,
     IExporter,
 )
+
 # Cancellation primitives live in a UI-free module (core.app.cancellation) so
 # this controller no longer imports core.ui, and the services can import them
 # without creating a services -> app_controller cycle. Re-exported under their
@@ -82,9 +83,7 @@ class AppController:
         self.alias_repo = alias_repo
 
         self.discovery = DiscoveryService(config_controller, ingestion, persistence=persistence)
-        self._max_workers = resolve_max_workers(
-            getattr(config_controller, "config", None)
-        )
+        self._max_workers = resolve_max_workers(getattr(config_controller, "config", None))
         self._executor = DaemonThreadPoolExecutor(
             max_workers=self._max_workers,
             thread_name_prefix="hermes-worker",
@@ -118,16 +117,13 @@ class AppController:
 
     @property
     def rename_detected(self) -> bool:
-        return cast(bool, self.discovery.rename_detected)
+        return self.discovery.rename_detected
 
     def _get_employees_map(
         self, *, allow_network_scan: bool = True
     ) -> Dict[str, List[Dict[str, Any]]]:
         """Discover and return employee-to-file mapping."""
-        return cast(
-            Dict[str, List[Dict[str, Any]]],
-            self.discovery.get_employees_map(allow_network_scan=allow_network_scan),
-        )
+        return self.discovery.get_employees_map(allow_network_scan=allow_network_scan)
 
     def _start_thread(self, target: Callable[..., Any]) -> None:
         """Start a task thread and track it for graceful shutdown."""
@@ -156,7 +152,9 @@ class AppController:
         with self._lock:
             self._cached_employees = employees_map
 
-    def _resolve_employees_for_run(self, use_fresh_employees: bool) -> Dict[str, List[Dict[str, Any]]]:
+    def _resolve_employees_for_run(
+        self, use_fresh_employees: bool
+    ) -> Dict[str, List[Dict[str, Any]]]:
         if use_fresh_employees:
             employees_map = self._get_employees_map()
             with self._lock:
@@ -202,6 +200,7 @@ class AppController:
         on_current_file: Optional[Callable[[str, int, int], None]] = None,
     ) -> None:
         import time as _time
+
         _t0 = _time.monotonic()
         session_id = str(uuid.uuid4())
 
@@ -210,12 +209,16 @@ class AppController:
 
         try:
             curator_config = get_curator_config(self.config_controller.config, curator)
-            effective_target_date, effective_start_date, effective_end_date, date_error, range_note = (
-                normalize_consolidation_dates(
-                    target_date_str,
-                    start_date_str,
-                    end_date_str,
-                )
+            (
+                effective_target_date,
+                effective_start_date,
+                effective_end_date,
+                date_error,
+                range_note,
+            ) = normalize_consolidation_dates(
+                target_date_str,
+                start_date_str,
+                end_date_str,
             )
             if date_error:
                 if callable(on_failure_code):
@@ -383,9 +386,7 @@ class AppController:
                 persistence=self.persistence,
                 ingestion=self.ingestion,
                 executor=self._executor,
-                employees_map_provider=lambda: self._get_employees_map(
-                    allow_network_scan=False
-                ),
+                employees_map_provider=lambda: self._get_employees_map(allow_network_scan=False),
                 rename_detected=lambda: self.rename_detected,
                 on_employees_loaded=self._cache_employees_map,
                 selected_date=selected_date,
@@ -428,9 +429,7 @@ class AppController:
         """
         curator_config = get_curator_config(self.config_controller.config, curator)
         if not is_report_writable(self.config_controller, curator_config):
-            on_complete(
-                False, "Файл отчёта занят в Excel! Закройте его и повторите.", None
-            )
+            on_complete(False, "Файл отчёта занят в Excel! Закройте его и повторите.", None)
             return
 
         def task() -> None:
@@ -563,7 +562,7 @@ class AppController:
         if not is_report_writable(self.config_controller, curator_config):
             raise RuntimeError(f"Файл отчета {curator} занят в Excel! Закройте его и повторите.")
 
-        output_path = cast(Path, resolve_report_path(self.config_controller, curator_config))
+        output_path = resolve_report_path(self.config_controller, curator_config)
         write_empty_report = getattr(self.writer, "write_empty_daily_report", None)
         if not callable(write_empty_report):
             raise RuntimeError("Экспортер не поддерживает пустой отчет для автосверки")
@@ -614,7 +613,9 @@ class AppController:
 
         def task() -> None:
             try:
-                target_date = selected_date.date() if hasattr(selected_date, "date") else selected_date
+                target_date = (
+                    selected_date.date() if hasattr(selected_date, "date") else selected_date
+                )
                 date_suffix = target_date.strftime("%d.%m.%Y")
                 output_path_resolved = Path(output_path)
                 rsch_output = output_path_resolved.parent / f"РСЧ_отчет_{date_suffix}.xlsx"
@@ -694,9 +695,7 @@ class AppController:
                     )
                     return
                 issue_note = (
-                    f" Есть проблемы с листами РСЧ: {build_issue_preview(issues)}"
-                    if issues
-                    else ""
+                    f" Есть проблемы с листами РСЧ: {build_issue_preview(issues)}" if issues else ""
                 )
                 msg = (
                     "Автосверка собрана: "

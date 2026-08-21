@@ -10,7 +10,7 @@ lives in its own module that nothing in the smoke's import chain touches.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 from core.domain.data_loss_log import record_loss
 from core.domain.utils_helpers import to_decimal_lenient
@@ -35,7 +35,7 @@ def to_decimal_soft(
     dirty amount never aborts a whole sheet.
     """
     try:
-        return cast(Decimal, to_decimal_lenient(value, error_label=error_label))
+        return to_decimal_lenient(value, error_label=error_label)
     except (ValueError, ArithmeticError):
         record_loss(
             source=source,

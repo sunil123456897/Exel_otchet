@@ -44,9 +44,12 @@ class BackendBridge:
     def _init_backend(self) -> None:
         """Bootstrap the core application dependencies."""
         try:
-            self.cfg_ctl, self.app_ctl, self.db = Bootstrap.setup(
-                self.app_root, str(self.config_path)
-            )
+            cfg_ctl, app_ctl, db = Bootstrap.setup(self.app_root, str(self.config_path))
+            if cfg_ctl is None or app_ctl is None or db is None:
+                raise RuntimeError("Bootstrap returned incomplete components")
+            self.cfg_ctl = cfg_ctl
+            self.app_ctl = app_ctl
+            self.db = db
             self.alias_repo = getattr(self.app_ctl, "alias_repo", None) or CustomerAliasRepository(
                 self.db
             )

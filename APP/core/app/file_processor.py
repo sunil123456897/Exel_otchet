@@ -128,11 +128,7 @@ def _resolve_row_date_for_filters(
     if target_date is not None:
         matched = [dt for dt in candidates if dt.date() == target_date.date()]
     elif start_date is not None and end_date is not None:
-        matched = [
-            dt
-            for dt in candidates
-            if start_date.date() <= dt.date() <= end_date.date()
-        ]
+        matched = [dt for dt in candidates if start_date.date() <= dt.date() <= end_date.date()]
     else:
         matched = candidates
 
@@ -200,29 +196,27 @@ def process_file_task(
 
     path_str = meta["path"] if isinstance(meta, dict) else meta
     if not path_exists_with_timeout(path_str):
-        raise FileNotFoundError(
-            f"Не найден файл отчета для сотрудника {emp_name}: {path_str}"
-        )
+        raise FileNotFoundError(f"Не найден файл отчета для сотрудника {emp_name}: {path_str}")
 
     logging.info("Processing file %s", safe_file_label(path_str))
     file_ids = persistence.save_file_metadata(session_id, [meta])
     file_id = file_ids[0]
     try:
         # Build cache key
-        file_stat = _run_io_with_timeout(
-            os.stat, path_str, timeout=NETWORK_STAT_TIMEOUT_SECONDS
-        )
+        file_stat = _run_io_with_timeout(os.stat, path_str, timeout=NETWORK_STAT_TIMEOUT_SECONDS)
         file_mtime = file_stat.st_mtime
         file_size = file_stat.st_size
         date_key = target_date_str or "all"
-        
+
         # Try row cache first
         cached_rows = persistence.get_row_cache(path_str, file_mtime, file_size, date_key)
         if cached_rows is not None:
             _t0 = time.monotonic()
             rows = cached_rows
             _elapsed = time.monotonic() - _t0
-            logging.info(f"[PERF] Cache hit {safe_file_label(path_str)}: {_elapsed:.3f}s ({len(rows)} rows)")
+            logging.info(
+                f"[PERF] Cache hit {safe_file_label(path_str)}: {_elapsed:.3f}s ({len(rows)} rows)"
+            )
         else:
             _t0 = time.monotonic()
             rows = ingestion.read_file(
@@ -233,17 +227,15 @@ def process_file_task(
                 end_date_str=end_date_str,
             )
             _elapsed = time.monotonic() - _t0
-            logging.info(f"[PERF] Read {safe_file_label(path_str)}: {_elapsed:.1f}s ({len(rows)} rows)")
+            logging.info(
+                f"[PERF] Read {safe_file_label(path_str)}: {_elapsed:.1f}s ({len(rows)} rows)"
+            )
             # Save to cache (async, non-blocking)
             persistence.save_row_cache(path_str, file_mtime, file_size, date_key, rows)
         valid_rows = []
         template_errors = []
-        target_date = (
-            datetime.strptime(target_date_str, "%d.%m.%Y") if target_date_str else None
-        )
-        start_date = (
-            datetime.strptime(start_date_str, "%d.%m.%Y") if start_date_str else None
-        )
+        target_date = datetime.strptime(target_date_str, "%d.%m.%Y") if target_date_str else None
+        start_date = datetime.strptime(start_date_str, "%d.%m.%Y") if start_date_str else None
         end_date = datetime.strptime(end_date_str, "%d.%m.%Y") if end_date_str else None
         today = today or datetime.now()  # Use shared timestamp from caller for consistency
 
@@ -308,7 +300,6 @@ def process_file_task(
                 if row.get("is_template_warning"):
                     has_template_warnings = True
                 template_errors.append(
-
                     {
                         "file_path": path_str,
                         "sheet_name": row.get("_sheet_name"),
@@ -428,7 +419,7 @@ def run_engine(
                     continue
                 except Exception as e:
                     meta = future_to_file.get(future)
-                    file_path = meta.get("path") if isinstance(meta, dict) else str(meta)
+                    file_path = str(meta.get("path") or "") if isinstance(meta, dict) else str(meta)
                     file_errors.append({"path": str(file_path), "error": str(e)})
                     logging.error("Failed to process file %s: %s", safe_file_label(file_path), e)
 
@@ -451,21 +442,19 @@ def run_engine(
             # фиксируем их как ошибки и не ждём больше — консолидация
             # продолжается на том, что успело дочитаться.
             logging.error(
-                "Consolidation deadline (%ss) exceeded; "
-                "%s file(s) left unprocessed",
+                "Consolidation deadline (%ss) exceeded; %s file(s) left unprocessed",
                 CONSOLIDATION_WORKER_DEADLINE_SECONDS,
                 len(future_to_file) - len(done),
             )
             for future in set(future_to_file) - done:
                 meta = future_to_file.get(future)
-                file_path = meta.get("path") if isinstance(meta, dict) else str(meta)
-                file_errors.append({
-                    "path": str(file_path),
-                    "error": (
-                        "Не обработан: превышен таймаут ожидания "
-                        "сетевого файла"
-                    ),
-                })
+                file_path = str(meta.get("path") or "") if isinstance(meta, dict) else str(meta)
+                file_errors.append(
+                    {
+                        "path": str(file_path),
+                        "error": ("Не обработан: превышен таймаут ожидания сетевого файла"),
+                    }
+                )
                 future.cancel()
 
         if cancel_event is not None and cancel_event.is_set():
@@ -488,9 +477,7 @@ def run_engine(
                 logging.error(f"Failed to update file status for {file_id}: {update_err}")
         raise
 
-    logging.info(
-        f"Ingestion complete. Total valid rows processed: {total_rows_processed}"
-    )
+    logging.info(f"Ingestion complete. Total valid rows processed: {total_rows_processed}")
     if file_errors and callable(on_file_error):
         try:
             on_file_error(file_errors)
@@ -500,8 +487,6 @@ def run_engine(
 
 
 def get_master_path(config_controller: Any) -> Path:
-    master_str = config_controller.config.get("paths", {}).get(
-        "master_file", "Master_Report.xlsx"
-    )
+    master_str = config_controller.config.get("paths", {}).get("master_file", "Master_Report.xlsx")
     resolved: Path = config_controller.resolve_path(master_str)
     return resolved

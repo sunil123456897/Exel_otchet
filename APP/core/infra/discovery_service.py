@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import List, Dict, Any, Iterable, Optional
 
 from core.app.performance import DaemonThreadPoolExecutor
+from core.domain.interfaces import IDataSource
 from core.infra.config_controller import ConfigController
-from core.infra.ingestion_engine import IngestionEngine
 from core.infra.path_resolver import resolve_employee_path
 from core.shared.path_scrub import scrub_path
 from core.infra.utils import path_exists_with_timeout
@@ -22,7 +22,7 @@ class DiscoveryService:
     def __init__(
         self,
         config_controller: ConfigController,
-        ingestion: IngestionEngine,
+        ingestion: IDataSource,
         persistence: Optional[Any] = None,
     ) -> None:
         self.config_controller = config_controller
@@ -93,9 +93,7 @@ class DiscoveryService:
                 )
             return roots_to_scan
 
-        is_legacy_reports = isinstance(sr_val, str) and sr_val.strip().upper().endswith(
-            "REPORTS"
-        )
+        is_legacy_reports = isinstance(sr_val, str) and sr_val.strip().upper().endswith("REPORTS")
         if not is_legacy_reports:
             return roots_to_scan
 
@@ -128,9 +126,7 @@ class DiscoveryService:
     def _load_discovery_cache(
         self, config: Dict[str, Any], roots_to_scan: List[Path]
     ) -> List[Dict[str, Any]] | None:
-        roots_key = hashlib.md5(
-            str(self._roots_key(roots_to_scan)).encode()
-        ).hexdigest()
+        roots_key = hashlib.md5(str(self._roots_key(roots_to_scan)).encode()).hexdigest()
 
         # Try SQLite cache first
         if self.persistence is not None:
@@ -176,8 +172,7 @@ class DiscoveryService:
         # TD-020: spot-check YAML cache too
         if self._discovery_cache_is_stale(result):
             logging.info(
-                "[CACHE] YAML discovery cache invalidated: "
-                "sampled files no longer exist on disk"
+                "[CACHE] YAML discovery cache invalidated: sampled files no longer exist on disk"
             )
             return None
         return result
@@ -203,9 +198,7 @@ class DiscoveryService:
             indices = range(n)
         else:
             # Sample: first, last, and evenly spaced in between
-            indices = set(
-                int(i * (n - 1) / (sample_size - 1)) for i in range(sample_size)
-            )
+            indices = set(int(i * (n - 1) / (sample_size - 1)) for i in range(sample_size))
         for i in indices:
             entry = cached_files[i]
             path_str = entry.get("path") if isinstance(entry, dict) else None
@@ -227,10 +220,8 @@ class DiscoveryService:
         roots_to_scan: List[Path],
         discovered_files: List[Dict[str, Any]],
     ) -> None:
-        roots_key = hashlib.md5(
-            str(self._roots_key(roots_to_scan)).encode()
-        ).hexdigest()
-        
+        roots_key = hashlib.md5(str(self._roots_key(roots_to_scan)).encode()).hexdigest()
+
         # Save to SQLite if available
         if self.persistence is not None:
             try:
@@ -238,7 +229,7 @@ class DiscoveryService:
                 logging.info("[CACHE] Discovery cache saved to SQLite")
             except Exception as e:
                 logging.warning(f"Failed to save discovery cache to SQLite: {e}")
-        
+
         # Also save to YAML for backward compatibility
         config["discovery_cache"] = {
             "roots_key": self._roots_key(roots_to_scan),
@@ -281,9 +272,7 @@ class DiscoveryService:
         ]
 
     @classmethod
-    def _matching_roots_for_path(
-        cls, path_str: str, roots_to_scan: List[Path]
-    ) -> List[Path]:
+    def _matching_roots_for_path(cls, path_str: str, roots_to_scan: List[Path]) -> List[Path]:
         normalized_path = path_str.replace("\\", "/").lower()
         path_parts = cls._path_parts(path_str)
         matches: List[Path] = []
@@ -335,9 +324,7 @@ class DiscoveryService:
                 if file_id or file_hash:
                     return roots_to_scan
 
-                matching_roots = self._matching_roots_for_path(
-                    str(path_str), roots_to_scan
-                )
+                matching_roots = self._matching_roots_for_path(str(path_str), roots_to_scan)
                 if not matching_roots:
                     return roots_to_scan
                 for root in matching_roots:
@@ -354,9 +341,7 @@ class DiscoveryService:
         if not roots_to_scan:
             return discovered_files
         if all_have_custom:
-            logging.info(
-                "[NET] Все сотрудники привязаны, пропускаю полное сканирование сети."
-            )
+            logging.info("[NET] Все сотрудники привязаны, пропускаю полное сканирование сети.")
             return discovered_files
 
         def scan_root(root: Path) -> List[Dict[str, Any]]:
@@ -455,21 +440,13 @@ class DiscoveryService:
             allow_network_scan=allow_network_scan,
         )
         all_have_custom = not roots_requiring_scan
-        discovered_files: Optional[list[Any]] = (
-            None
-            if roots_requiring_scan
-            else []
-        )
+        discovered_files: Optional[list[Any]] = None if roots_requiring_scan else []
         if roots_requiring_scan:
             discovered_files = self._load_discovery_cache(config, roots_requiring_scan)
         if discovered_files is None:
-            discovered_files = self._scan_discovered_files(
-                roots_requiring_scan, all_have_custom
-            )
+            discovered_files = self._scan_discovered_files(roots_requiring_scan, all_have_custom)
             if roots_requiring_scan:
-                self._save_discovery_cache(
-                    config, roots_requiring_scan, discovered_files
-                )
+                self._save_discovery_cache(config, roots_requiring_scan, discovered_files)
         self.last_discovered_count = len(discovered_files or [])
 
         self.rename_detected = False

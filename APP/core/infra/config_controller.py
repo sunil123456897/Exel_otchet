@@ -122,11 +122,16 @@ class ConfigController:
             )
             return {}
 
-    def save_config(self) -> None:
-        """Saves the current configuration to the YAML file."""
+    def save_config(self, config: dict[str, Any] | None = None) -> None:
+        """Saves the current configuration to the YAML file.
+
+        ``config`` — опциональный срез на сохранение (UI передаёт тот же
+        словарь, что держит контроллер); по умолчанию сохраняется self.config.
+        """
+        payload = self.config if config is None else config
         with self._save_lock:
             try:
-                atomic_save_yaml(self.config_path, self.config, self.yaml)
+                atomic_save_yaml(self.config_path, payload, self.yaml)
                 # Restrict to owner-only read/write — see load_config.
                 try:
                     os.chmod(self.config_path, 0o600)

@@ -38,7 +38,7 @@ _DEFAULT_HEADER_WORDS = (
 # truth, so the same modules resolve under two identities (APP.core.* and
 # core.*) and mypy sees the interface base as Any. The subclassing is correct
 # at runtime; this is a documented mypy limitation, not a real type error.
-class Validator(IValidator):  # type: ignore[misc]
+class Validator(IValidator):
     """Валидатор строк данных — отбрасывает мусор и заголовки."""
 
     def __init__(self, config: Dict[str, Any]) -> None:
@@ -214,7 +214,7 @@ CURATOR_STRATEGIES: Dict[str, CuratorStrategy] = {
 _DEFAULT_STRATEGY = CuratorStrategy()
 
 
-class LogicService(ILogicService):  # type: ignore[misc]  # see note on Validator
+class LogicService(ILogicService):
     """Сервис консолидации — применяет финансовые правила к данным."""
 
     def __init__(self, persistence: IPersistence, config: Dict[str, Any]) -> None:

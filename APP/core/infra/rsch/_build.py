@@ -384,12 +384,14 @@ def _write_rsch_sheet(
         if _is_problem_row(row):
             _apply_warning_row_highlighting(ws_out, curr_idx, is_table)
         _apply_amount_highlighting(ws_out, curr_idx, row["income"], row["expense"], is_table)
-        apply_cell_hyperlink(
-            ws_out.cell(curr_idx, hyperlink_source_col),
-            row.get("source_path"),
-            row.get("source_sheet"),
-            row.get("source_row"),
-        )
+        cell = ws_out.cell(curr_idx, hyperlink_source_col)
+        if isinstance(cell, Cell):
+            apply_cell_hyperlink(
+                cell,
+                row.get("source_path"),
+                row.get("source_sheet"),
+                row.get("source_row"),
+            )
 
     _apply_column_widths(ws_out, column_widths)
 
@@ -448,7 +450,7 @@ def build_rsch_report(
     source_paths = _normalize_source_paths(source_path)
     output_path = Path(output_path)
 
-    if not is_file_writable(output_path):
+    if not is_file_writable(str(output_path)):
         raise PermissionError(
             f"Файл {output_path.name} открыт в другой программе (например, Excel) или заблокирован. Закройте его и повторите попытку."
         )

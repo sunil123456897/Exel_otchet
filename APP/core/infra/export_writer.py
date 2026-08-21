@@ -8,10 +8,12 @@ import openpyxl
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import PatternFill
 from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.cell.cell import Cell
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 from core.domain import IExporter
 from core.domain.utils_helpers import to_decimal
+
 # Import directly from utils to avoid the circular import through
 # core.infra.__init__ (which re-exports this symbol but is itself
 # mid-initialisation when export_writer is first loaded).
@@ -52,6 +54,7 @@ def preflight_output_path(path: Path) -> None:
         raise ExportPreflightError(f"Output directory does not exist: {output_path.parent}")
     if not os.access(output_path.parent, os.W_OK):
         raise ExportPreflightError(f"Output directory is not writable: {output_path.parent}")
+
 
 DEFAULT_HEADERS = [
     "Источник",
@@ -114,7 +117,7 @@ _CURATOR_HEADERS = {
 
 # Note [misc ignore]: dual module identity (APP.core.* vs core.*) makes mypy
 # see the interface as Any; subclassing is correct at runtime.
-class MasterWriter(IExporter):  # type: ignore[misc]
+class MasterWriter(IExporter):
     def __init__(self, config: Dict[str, Any], config_path: str = ""):
         self.config = config
         self.config_dir = Path(config_path).parent if config_path else Path.cwd()
@@ -122,11 +125,7 @@ class MasterWriter(IExporter):  # type: ignore[misc]
         self.return_keywords = [
             str(v).lower() for v in logic_cfg.get("return_keywords", ["возврат"])
         ]
-        p = (
-            config.get("paths", {})
-            if isinstance(config, dict)
-            else getattr(config, "paths", {})
-        )
+        p = config.get("paths", {}) if isinstance(config, dict) else getattr(config, "paths", {})
         master = p.get("master_file", "Master_Report.xlsx")
         master_path = Path(master)
         if not master_path.is_absolute():
@@ -193,9 +192,7 @@ class MasterWriter(IExporter):  # type: ignore[misc]
         try:
             Path(path_abs).parent.mkdir(parents=True, exist_ok=True)
         except PermissionError as e:
-            logger.error(
-                f"Не удалось создать папку для отчёта (нет доступа): {path_abs} | {e}"
-            )
+            logger.error(f"Не удалось создать папку для отчёта (нет доступа): {path_abs} | {e}")
             return False
         preflight_output_path(Path(path_abs))
         if os.path.exists(path_abs):
@@ -229,9 +226,9 @@ class MasterWriter(IExporter):  # type: ignore[misc]
                     # deleted here, destroying a successfully generated
                     # report and forcing a full re-run.
                     logger.error(
-                        "Файл занят: Закройте '%s' в Excel! "
-                        "Временный файл сохранён: %s",
-                        path or self.master_path, tmp,
+                        "Файл занят: Закройте '%s' в Excel! Временный файл сохранён: %s",
+                        path or self.master_path,
+                        tmp,
                     )
                     return False
             else:
@@ -260,9 +257,7 @@ class MasterWriter(IExporter):  # type: ignore[misc]
         }
         for i in range(1, ws.max_column + 1):
             max_len = 0
-            for row in ws.iter_rows(
-                min_row=1, max_row=min(20, ws.max_row), values_only=True
-            ):
+            for row in ws.iter_rows(min_row=1, max_row=min(20, ws.max_row), values_only=True):
                 if row[i - 1]:
                     max_len = max(max_len, len(str(row[i - 1])))
             if ws.max_row > 20:
@@ -332,52 +327,61 @@ class MasterWriter(IExporter):  # type: ignore[misc]
 
         def _get_row_values(r: Dict[str, Any]) -> List[Any]:
             if curator == "boris":
-                return [_safe_text(v) for v in [
-                    r.get("Источник", ""),
-                    r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
-                    r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
-                    _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
-                    _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
-                    _safe_decimal(r.get("комиссия", 0)),
-                    _safe_decimal(r.get("ИТОГ", 0)),
-                    _safe_decimal(r.get("% посредника", 0)),
-                    _safe_decimal(r.get("посредник 1(кэш)", 0)),
-                    _safe_decimal(r.get("% посредник 2", 0)),
-                    _safe_decimal(r.get("посредник 2", 0)),
-                    r.get("фильтры", ""),
-                ]]
+                return [
+                    _safe_text(v)
+                    for v in [
+                        r.get("Источник", ""),
+                        r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
+                        r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
+                        _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
+                        _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
+                        _safe_decimal(r.get("комиссия", 0)),
+                        _safe_decimal(r.get("ИТОГ", 0)),
+                        _safe_decimal(r.get("% посредника", 0)),
+                        _safe_decimal(r.get("посредник 1(кэш)", 0)),
+                        _safe_decimal(r.get("% посредник 2", 0)),
+                        _safe_decimal(r.get("посредник 2", 0)),
+                        r.get("фильтры", ""),
+                    ]
+                ]
             elif curator == "ivan":
-                return [_safe_text(v) for v in [
-                    r.get("Сотрудник", r.get("Источник", "")),
-                    r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
-                    r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
-                    _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
-                    _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
-                    _safe_decimal(r.get("комиссия", 0)),
-                    _safe_decimal(r.get("ИТОГ", 0)),
-                    _safe_decimal(r.get("ОТПРАВКА ТРАНЗИТНЫХ ОБЯЗАТЕЛЬСТВ", 0)),
-                    _safe_decimal(r.get("% посредника", 0)),
-                    _safe_decimal(r.get("посредник 1(кэш)", 0)),
-                    _safe_decimal(r.get("посредник 2", 0)),
-                    _safe_decimal(r.get("курс", 0)),
-                    _safe_decimal(r.get("сумма", 0)),
-                    r.get("валюта", ""),
-                    r.get("фильтры", ""),
-                ]]
+                return [
+                    _safe_text(v)
+                    for v in [
+                        r.get("Сотрудник", r.get("Источник", "")),
+                        r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
+                        r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
+                        _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
+                        _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
+                        _safe_decimal(r.get("комиссия", 0)),
+                        _safe_decimal(r.get("ИТОГ", 0)),
+                        _safe_decimal(r.get("ОТПРАВКА ТРАНЗИТНЫХ ОБЯЗАТЕЛЬСТВ", 0)),
+                        _safe_decimal(r.get("% посредника", 0)),
+                        _safe_decimal(r.get("посредник 1(кэш)", 0)),
+                        _safe_decimal(r.get("посредник 2", 0)),
+                        _safe_decimal(r.get("курс", 0)),
+                        _safe_decimal(r.get("сумма", 0)),
+                        r.get("валюта", ""),
+                        r.get("фильтры", ""),
+                    ]
+                ]
             else:
-                return [_safe_text(v) for v in [
-                    r.get("Источник", ""),
-                    r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
-                    r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
-                    _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
-                    _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
-                    _safe_decimal(r.get("комиссия", 0)),
-                    _safe_decimal(r.get("ИТОГ", 0)),
-                    _safe_decimal(r.get("% посредника", 0)),
-                    _safe_decimal(r.get("посредник 1(кэш)", 0)),
-                    _safe_decimal(r.get("посредник 2", 0)),
-                    r.get("фильтры", ""),
-                ]]
+                return [
+                    _safe_text(v)
+                    for v in [
+                        r.get("Источник", ""),
+                        r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
+                        r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
+                        _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
+                        _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
+                        _safe_decimal(r.get("комиссия", 0)),
+                        _safe_decimal(r.get("ИТОГ", 0)),
+                        _safe_decimal(r.get("% посредника", 0)),
+                        _safe_decimal(r.get("посредник 1(кэш)", 0)),
+                        _safe_decimal(r.get("посредник 2", 0)),
+                        r.get("фильтры", ""),
+                    ]
+                ]
 
         if curator in ("boris", "ivan"):
             grouped: OrderedDict[Any, Any] = OrderedDict()
@@ -399,11 +403,14 @@ class MasterWriter(IExporter):  # type: ignore[misc]
                 header_cell.font = self.st.font_bold
                 header_cell.fill = PatternFill("solid", fgColor="D9E1F2")
                 from openpyxl.styles import Border as _Border, Side as _Side
+
                 med = _Side(style="medium", color="000000")
                 header_cell.border = _Border(left=med, right=med, top=med, bottom=med)
                 for c in range(2, ws.max_column + 1):
                     ws.cell(header_row_num, c).fill = PatternFill("solid", fgColor="D9E1F2")
-                    ws.cell(header_row_num, c).border = _Border(left=med, right=med, top=med, bottom=med)
+                    ws.cell(header_row_num, c).border = _Border(
+                        left=med, right=med, top=med, bottom=med
+                    )
 
                 for r in emp_rows:
                     warning_kind = r.get("_template_warning_kind")
@@ -421,86 +428,103 @@ class MasterWriter(IExporter):  # type: ignore[misc]
                     data_idx = row_index_by_id.get(id(r), -1)
                     if data_idx >= 0:
                         row_to_data_idx[data_row] = data_idx
-                    apply_cell_hyperlink(
-                        ws.cell(ws.max_row, 1),
-                        r.get("_source_file_path"),
-                        r.get("_source_sheet_name"),
-                        r.get("_source_row_index"),
-                    )
+                    cell = ws.cell(ws.max_row, 1)
+                    if isinstance(cell, Cell):
+                        apply_cell_hyperlink(
+                            cell,
+                            r.get("_source_file_path"),
+                            r.get("_source_sheet_name"),
+                            r.get("_source_row_index"),
+                        )
 
             return warning_rows, row_to_data_idx
 
         for i, r in enumerate(rows):
             warning_kind = r.get("_template_warning_kind")
-            if r.get("is_template_warning") and not (curator in {"boris", "ivan"} and warning_kind in {
-                "hard_structure",
-                "soft_structure",
-            }):
+            if r.get("is_template_warning") and not (
+                curator in {"boris", "ivan"}
+                and warning_kind
+                in {
+                    "hard_structure",
+                    "soft_structure",
+                }
+            ):
                 warning_rows[ws.max_row + 1] = {
                     "kind": warning_kind,
                     "reason": r.get("_template_warning_reason"),
                 }
             if curator == "boris":
                 ws.append(
-                    [_safe_text(v) for v in [
-                        r.get("Источник", ""),
-                        r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
-                        r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
-                        _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
-                        _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
-                        _safe_decimal(r.get("комиссия", 0)),
-                        _safe_decimal(r.get("ИТОГ", 0)),
-                        _safe_decimal(r.get("% посредника", 0)),
-                        _safe_decimal(r.get("посредник 1(кэш)", 0)),
-                        _safe_decimal(r.get("% посредник 2", 0)),
-                        _safe_decimal(r.get("посредник 2", 0)),
-                        r.get("фильтры", ""),
-                    ]]
+                    [
+                        _safe_text(v)
+                        for v in [
+                            r.get("Источник", ""),
+                            r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
+                            r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
+                            _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
+                            _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
+                            _safe_decimal(r.get("комиссия", 0)),
+                            _safe_decimal(r.get("ИТОГ", 0)),
+                            _safe_decimal(r.get("% посредника", 0)),
+                            _safe_decimal(r.get("посредник 1(кэш)", 0)),
+                            _safe_decimal(r.get("% посредник 2", 0)),
+                            _safe_decimal(r.get("посредник 2", 0)),
+                            r.get("фильтры", ""),
+                        ]
+                    ]
                 )
             elif curator == "ivan":
                 ws.append(
-                    [_safe_text(v) for v in [
-                        r.get("Сотрудник", r.get("Источник", "")),
-                        r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
-                        r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
-                        _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
-                        _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
-                        _safe_decimal(r.get("комиссия", 0)),
-                        _safe_decimal(r.get("ИТОГ", 0)),
-                        _safe_decimal(r.get("ОТПРАВКА ТРАНЗИТНЫХ ОБЯЗАТЕЛЬСТВ", 0)),
-                        _safe_decimal(r.get("% посредника", 0)),
-                        _safe_decimal(r.get("посредник 1(кэш)", 0)),
-                        _safe_decimal(r.get("посредник 2", 0)),
-                        _safe_decimal(r.get("курс", 0)),
-                        _safe_decimal(r.get("сумма", 0)),
-                        r.get("валюта", ""),
-                        r.get("фильтры", ""),
-                    ]]
+                    [
+                        _safe_text(v)
+                        for v in [
+                            r.get("Сотрудник", r.get("Источник", "")),
+                            r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
+                            r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
+                            _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
+                            _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
+                            _safe_decimal(r.get("комиссия", 0)),
+                            _safe_decimal(r.get("ИТОГ", 0)),
+                            _safe_decimal(r.get("ОТПРАВКА ТРАНЗИТНЫХ ОБЯЗАТЕЛЬСТВ", 0)),
+                            _safe_decimal(r.get("% посредника", 0)),
+                            _safe_decimal(r.get("посредник 1(кэш)", 0)),
+                            _safe_decimal(r.get("посредник 2", 0)),
+                            _safe_decimal(r.get("курс", 0)),
+                            _safe_decimal(r.get("сумма", 0)),
+                            r.get("валюта", ""),
+                            r.get("фильтры", ""),
+                        ]
+                    ]
                 )
             else:
                 ws.append(
-                    [_safe_text(v) for v in [
-                        r.get("Источник", ""),
-                        r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
-                        r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
-                        _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
-                        _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
-                        _safe_decimal(r.get("комиссия", 0)),
-                        _safe_decimal(r.get("ИТОГ", 0)),
-                        _safe_decimal(r.get("% посредника", 0)),
-                        _safe_decimal(r.get("посредник 1(кэш)", 0)),
-                        _safe_decimal(r.get("посредник 2", 0)),
-                        r.get("фильтры", ""),
-                    ]]
+                    [
+                        _safe_text(v)
+                        for v in [
+                            r.get("Источник", ""),
+                            r.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)", ""),
+                            r.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", ""),
+                            _safe_decimal(r.get("сумма платежа ПРИХОД", 0)),
+                            _safe_decimal(r.get("сумма платежа РАСХОД", 0)),
+                            _safe_decimal(r.get("комиссия", 0)),
+                            _safe_decimal(r.get("ИТОГ", 0)),
+                            _safe_decimal(r.get("% посредника", 0)),
+                            _safe_decimal(r.get("посредник 1(кэш)", 0)),
+                            _safe_decimal(r.get("посредник 2", 0)),
+                            r.get("фильтры", ""),
+                        ]
+                    ]
                 )
             data_row = ws.max_row
             row_to_data_idx[data_row] = i
-            apply_cell_hyperlink(
-                ws.cell(ws.max_row, 1),
-                r.get("_source_file_path"),
-                r.get("_source_sheet_name"),
-                r.get("_source_row_index"),
-            )
+            cell = ws.cell(ws.max_row, 1)
+            if isinstance(cell, Cell):
+                apply_cell_hyperlink(
+                    cell,
+                    r.get("_source_file_path"),
+                    r.get("_source_sheet_name"),
+                    r.get("_source_row_index"),
+                )
         return warning_rows, row_to_data_idx
 
     def _write_template_errors_sheet(
@@ -642,9 +666,7 @@ class MasterWriter(IExporter):  # type: ignore[misc]
             dbd: dict[str, Any] = {}
             for r in data:
                 if r is None:
-                    logger.warning(
-                        "TEMPORAL FILTER: None row encountered and will be skipped."
-                    )
+                    logger.warning("TEMPORAL FILTER: None row encountered and will be skipped.")
                     continue
                 d = r.get("Дата")
                 if not d:
@@ -681,6 +703,7 @@ class MasterWriter(IExporter):  # type: ignore[misc]
                     )
                     try:
                         from core.domain.data_loss_log import record_loss
+
                         record_loss(
                             source=str(path),
                             kind="future_date",

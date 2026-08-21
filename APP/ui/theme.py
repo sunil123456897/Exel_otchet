@@ -117,7 +117,7 @@ def card_container(
     content: ft.Control,
     title: Optional[str] = None,
     subtitle: Optional[str] = None,
-    icon: Optional[str] = None,
+    icon: str | ft.IconData | None = None,
     actions: Optional[list[ft.Control]] = None,
     expand: bool = False,
     padding: int = 16,
@@ -185,7 +185,7 @@ def card_container(
 def status_badge(
     text: str,
     status_type: str = "success",
-    icon: Optional[str] = None,
+    icon: str | ft.IconData | None = None,
     dark_mode: bool = False,
 ) -> ft.Container:
     """Render a compact accounting status pill badge."""
@@ -229,7 +229,7 @@ def stat_card(
     title: str,
     value: str | int,
     subtitle: Optional[str] = None,
-    icon: Optional[str] = None,
+    icon: str | ft.IconData | None = None,
     color: Optional[str] = None,
     width: Optional[int] = None,
 ) -> ft.Container:

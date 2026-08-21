@@ -3,6 +3,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import Cell
 from openpyxl.styles import Alignment, PatternFill
 from openpyxl.comments import Comment
 from openpyxl.utils import get_column_letter
@@ -143,7 +144,9 @@ def _append_reconciliation_row(
     if source_link is None and row.rsch is not None:
         source_link = row.rsch.source_link
     if source_link:
-        apply_cell_hyperlink(ws.cell(row_idx, 1), source_link)
+        cell = ws.cell(row_idx, 1)
+        if isinstance(cell, Cell):
+            apply_cell_hyperlink(cell, source_link)
     for col_idx, header in enumerate(headers, start=1):
         if _normalize_text(header) == "расход" and ws.cell(row_idx, col_idx).value not in (
             None,
@@ -305,7 +308,7 @@ def build_reconciliation_report(
     rsch_path = Path(rsch_path)
     output_path = Path(output_path)
 
-    if not is_file_writable(output_path):
+    if not is_file_writable(str(output_path)):
         raise PermissionError(
             f"Файл {output_path.name} открыт в другой программе (например, Excel) или заблокирован. Закройте его и повторите попытку."
         )
@@ -356,7 +359,7 @@ def build_combined_reconciliation_report(
 ) -> dict[str, int]:
     rsch_path = Path(rsch_path)
     output_path = Path(output_path)
-    if not is_file_writable(output_path):
+    if not is_file_writable(str(output_path)):
         raise PermissionError(
             f"Файл {output_path.name} открыт в другой программе (например, Excel) или заблокирован. Закройте его и повторите попытку."
         )

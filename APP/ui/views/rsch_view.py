@@ -84,6 +84,10 @@ def build_rsch_view(
         if hasattr(page, "run_task"):
             page.run_task(_pick_dir_async)
 
+    def _clear_sources(e: ft.Event[ft.TextButton]) -> None:
+        state.rsch_sources.clear()
+        state.notify()
+
     # 2. Date Picker
     def _set_rsch_date(e: ft.Event[ft.DatePicker]) -> None:
         val = e.control.value
@@ -336,7 +340,7 @@ def build_rsch_view(
                         ft.TextButton(
                             "Очистить список",
                             icon=ft.Icons.CLEAR_ALL,
-                            on_click=lambda e: (state.rsch_sources.clear(), state.notify()),
+                            on_click=_clear_sources,
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,

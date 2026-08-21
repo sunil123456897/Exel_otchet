@@ -18,7 +18,8 @@ from core.infra.utils import (
     get_local_copy,
     path_exists_with_timeout,
 )
-from core.infra.ingestion_reader import CalamineReader, extract_date_from_sheet
+from core.infra.ingestion.dates import extract_date_from_sheet
+from core.infra.ingestion_reader import CalamineReader
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +283,7 @@ def _should_isolate_calamine(file_path: Path | str) -> bool:
 
 # Note [misc ignore]: dual module identity (APP.core.* vs core.*) makes mypy
 # see the interface as Any; subclassing is correct at runtime.
-class IngestionEngine(IDataSource):  # type: ignore[misc]
+class IngestionEngine(IDataSource):
     def __init__(self, config_markers: Dict[str, str], drive_letters: tuple[str, ...] = ("Q", "Z")):
         self.markers = config_markers
         self.drive_letters = tuple(d.upper() for d in drive_letters)

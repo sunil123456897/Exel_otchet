@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import cast
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, card_container, stat_card, status_badge
@@ -120,7 +121,7 @@ def build_employees_view(
         ),
         title="Добавить сотрудника или привязать отчет",
         subtitle="Запись сохраняется в файле APP/employees.yaml",
-        icon=ft.Icons.PERSON_ADD_ALT_1,
+        icon=cast(str, ft.Icons.PERSON_ADD_ALT_1),
     )
 
     def _render_cards() -> list[ft.Control]:
@@ -325,7 +326,7 @@ def build_employees_view(
             spacing=8,
         ),
         title="Список сотрудников и привязанных отчетов",
-        icon=ft.Icons.GROUP,
+        icon=cast(str, ft.Icons.GROUP),
     )
 
     # Top KPI Metrics Strip
@@ -335,13 +336,17 @@ def build_employees_view(
     kpi_strip = ft.Row(
         controls=[
             stat_card(
-                "Сотрудников в базе", total_emp, "Конфигурация", ft.Icons.PEOPLE_ALT, width=200
+                "Сотрудников в базе",
+                total_emp,
+                "Конфигурация",
+                cast(str, ft.Icons.PEOPLE_ALT),
+                width=200,
             ),
             stat_card(
                 "Привязано отчетов",
                 total_files_count,
                 "Файлы Excel",
-                ft.Icons.ATTACH_FILE,
+                cast(str, ft.Icons.ATTACH_FILE),
                 AppTheme.SUCCESS,
                 width=200,
             ),
@@ -349,7 +354,7 @@ def build_employees_view(
                 "Источник базы",
                 "employees.yaml",
                 "Локальный файл",
-                ft.Icons.FOLDER_SPECIAL,
+                cast(str, ft.Icons.FOLDER_SPECIAL),
                 ft.Colors.GREY_500,
                 width=200,
             ),

@@ -90,7 +90,7 @@ def build_aliases_view(
             spacing=10,
         ),
         title="Добавить синоним контрагента",
-        icon=ft.Icons.ADD_LINK,
+        icon=cast(str, ft.Icons.ADD_LINK),
         subtitle="Связывает разные варианты написания одной компании в Мастер-отчете и банковских выписках",
     )
 
@@ -226,7 +226,7 @@ def build_aliases_view(
             spacing=8,
         ),
         title="Таблица активных синонимов",
-        icon=ft.Icons.SYNC,
+        icon=cast(str, ft.Icons.SYNC),
     )
 
     kpi_strip = ft.Row(
@@ -235,14 +235,14 @@ def build_aliases_view(
                 "Синонимов в базе",
                 len(aliases_list),
                 "Таблица customer_aliases",
-                ft.Icons.LINK,
+                cast(str, ft.Icons.LINK),
                 width=190,
             ),
             stat_card(
                 "Скоринг сопоставления",
                 "+50 баллов",
                 "Мгновенное 100% сведение",
-                ft.Icons.STAR_BORDER,
+                cast(str, ft.Icons.STAR_BORDER),
                 AppTheme.SUCCESS,
                 width=190,
             ),
@@ -250,7 +250,7 @@ def build_aliases_view(
                 "Связь в обе стороны",
                 "Да",
                 "Мастер ↔ РСЧ",
-                ft.Icons.ALL_INCLUSIVE,
+                cast(str, ft.Icons.ALL_INCLUSIVE),
                 AppTheme.INFO,
                 width=190,
             ),

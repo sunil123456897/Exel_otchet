@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as _dt
 from pathlib import Path
+from typing import cast
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, card_container, hotkey_badge, stat_card, status_badge
@@ -131,7 +132,7 @@ def build_reconciliation_view(
                 "Мастер-отчет",
                 "Готов" if master_ready else "Не найден",
                 master_path_val[0].name,
-                ft.Icons.TABLE_CHART,
+                cast(str, ft.Icons.TABLE_CHART),
                 AppTheme.SUCCESS if master_ready else AppTheme.WARNING,
                 width=190,
             ),
@@ -139,7 +140,7 @@ def build_reconciliation_view(
                 "Отчет РСЧ",
                 "Готов" if rsch_ready else "Не найден",
                 rsch_path_val[0].name,
-                ft.Icons.ACCOUNT_BALANCE,
+                cast(str, ft.Icons.ACCOUNT_BALANCE),
                 AppTheme.SUCCESS if rsch_ready else AppTheme.WARNING,
                 width=190,
             ),
@@ -147,7 +148,7 @@ def build_reconciliation_view(
                 "Дата сверки",
                 state.target_date.strftime("%d.%m.%Y"),
                 "Сопоставление данных",
-                ft.Icons.CALENDAR_MONTH,
+                cast(str, ft.Icons.CALENDAR_MONTH),
                 AppTheme.INFO,
                 width=170,
             ),
@@ -155,7 +156,7 @@ def build_reconciliation_view(
                 "Сверка кураторов",
                 "Авто",
                 "Общий + Борис + Иван",
-                ft.Icons.SYNC_ALT,
+                cast(str, ft.Icons.SYNC_ALT),
                 AppTheme.PRIMARY,
                 width=180,
             ),
@@ -378,7 +379,7 @@ def build_reconciliation_view(
             spacing=10,
         ),
         title="Параметры сопоставления отчетов",
-        icon=ft.Icons.DIFFERENCE,
+        icon=cast(str, ft.Icons.DIFFERENCE),
         subtitle="Сравнение сумм, исполнителей и заказчиков между мастер-отчетом и выписками РСЧ",
     )
 
@@ -436,7 +437,7 @@ def build_reconciliation_view(
             spacing=12,
         ),
         title="Стандарты классификации расхождений",
-        icon=ft.Icons.LIGHTBULB_OUTLINE,
+        icon=cast(str, ft.Icons.LIGHTBULB_OUTLINE),
     )
 
     return ft.Column(

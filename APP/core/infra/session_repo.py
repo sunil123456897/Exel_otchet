@@ -28,7 +28,7 @@ def _log_wal_size(db_path: Path, logger: logging.Logger) -> None:
 
 # Note [misc ignore]: dual module identity (APP.core.* vs core.*) makes mypy
 # see the interface as Any; subclassing is correct at runtime.
-class SessionRepository(IPersistence):  # type: ignore[misc]
+class SessionRepository(IPersistence):
     def __init__(self, db_path: str, schema_path: str, config: Dict[str, Any]):
         self.connection_manager = SQLiteConnectionManager(Path(db_path), config)
         self.connection_manager.init_db(Path(schema_path))
@@ -45,7 +45,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
         pass
 
     def _get_connection(self) -> sqlite3.Connection:
-        return cast(sqlite3.Connection, self.connection_manager.get_connection())
+        return self.connection_manager.get_connection()
 
     def _execute_with_retry(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return self.connection_manager.execute_with_retry(func, *args, **kwargs)
@@ -255,13 +255,13 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
         self._execute_with_retry(_update)
 
     def save_file_metadata(self, session_id: str, files: List[Dict[str, Any]]) -> List[int]:
-        return cast(List[int], self.source_file_repo.save_file_metadata(session_id, files))
+        return self.source_file_repo.save_file_metadata(session_id, files)
 
     def save_staging_data(self, file_id: int, rows: List[Dict[str, Any]]) -> None:
         self.staging_repo.save_staging_data(file_id, rows)
 
     def get_consolidated_data(self, session_id: str) -> List[Dict[str, Any]]:
-        return cast(List[Dict[str, Any]], self.staging_repo.get_consolidated_data(session_id))
+        return self.staging_repo.get_consolidated_data(session_id)
 
     def wait_for_writes(self, timeout: float = 30.0) -> None:
         self.source_file_repo.wait_for_writes(timeout=timeout)
@@ -291,7 +291,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
             self.logger.warning("Failed to remove unclean shutdown flag: %s", e)
 
     def get_file_cache(self, file_path: str) -> Optional[Dict[str, Any]]:
-        return cast(Optional[Dict[str, Any]], self.source_file_repo.get_file_cache(file_path))
+        return self.source_file_repo.get_file_cache(file_path)
 
     def save_file_cache(
         self,
@@ -308,10 +308,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
     def get_row_cache(
         self, file_path: str, mtime: float, size: int, date_key: str
     ) -> Optional[List[Dict[str, Any]]]:
-        return cast(
-            Optional[List[Dict[str, Any]]],
-            self.source_file_repo.get_row_cache(file_path, mtime, size, date_key),
-        )
+        return self.source_file_repo.get_row_cache(file_path, mtime, size, date_key)
 
     def save_row_cache(
         self,
@@ -326,10 +323,7 @@ class SessionRepository(IPersistence):  # type: ignore[misc]
     def get_discovery_cache(
         self, roots_key: str, ttl_seconds: float = 12 * 3600
     ) -> Optional[List[Dict[str, Any]]]:
-        return cast(
-            Optional[List[Dict[str, Any]]],
-            self.source_file_repo.get_discovery_cache(roots_key, ttl_seconds=ttl_seconds),
-        )
+        return self.source_file_repo.get_discovery_cache(roots_key, ttl_seconds=ttl_seconds)
 
     def save_discovery_cache(self, roots_key: str, files: List[Dict[str, Any]]) -> None:
         self.source_file_repo.save_discovery_cache(roots_key, files)

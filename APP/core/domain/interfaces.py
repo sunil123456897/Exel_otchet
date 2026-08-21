@@ -12,9 +12,7 @@ class IDataSource(ABC):
         pass
 
     @abstractmethod
-    def read_file(
-        self, file_path: Path, strict_io: bool = False
-    ) -> List[Dict[str, Any]]:
+    def read_file(self, file_path: Path, strict_io: bool = False) -> List[Dict[str, Any]]:
         """Reads Excel file and returns raw rows.
 
         strict_io=True may raise I/O errors after retry exhaustion;
@@ -53,9 +51,7 @@ class IPersistence(ABC):
         pass
 
     @abstractmethod
-    def save_file_metadata(
-        self, session_id: str, files: List[Dict[str, Any]]
-    ) -> List[int]:
+    def save_file_metadata(self, session_id: str, files: List[Dict[str, Any]]) -> List[int]:
         """Saves file metadata and returns generated IDs."""
         pass
 
@@ -69,14 +65,10 @@ class IPersistence(ABC):
         """Saves a template violation or warning."""
         pass
 
-    def save_template_errors_batch(
-        self, session_id: str, errors: List[Dict[str, Any]]
-    ) -> None:
+    def save_template_errors_batch(self, session_id: str, errors: List[Dict[str, Any]]) -> None:
         """Saves a batch of template violations or warnings."""
         for error_info in errors:
             self.save_template_error(session_id, error_info)
-
-
 
     @abstractmethod
     def get_template_errors(self, session_id: str) -> List[Dict[str, Any]]:
@@ -106,6 +98,11 @@ class IPersistence(ABC):
         pass
 
     @abstractmethod
+    def wait_for_writes(self, timeout: float = 30.0) -> None:
+        """Waits for pending async database writes to flush."""
+        pass
+
+    @abstractmethod
     def close(self) -> None:
         """Closes database connections."""
         pass
@@ -130,13 +127,21 @@ class ILogicService(ABC):
 
     @abstractmethod
     def apply_financial_rules(
-        self, raw_rows: List[Dict[str, Any]]
+        self,
+        raw_rows: List[Dict[str, Any]],
+        curator: Optional[str] = None,
+        curator_config: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Applies commissions, returns, and other business rules."""
         pass
 
     @abstractmethod
-    def consolidate(self, session_id: str) -> List[Dict[str, Any]]:
+    def consolidate(
+        self,
+        session_id: str,
+        curator: Optional[str] = None,
+        curator_config: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
         """Performs SQL-based aggregation for the final report."""
         pass
 

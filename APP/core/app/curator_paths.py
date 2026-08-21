@@ -138,9 +138,7 @@ def resolve_master_path(config_controller: Any) -> Path:
         return fallback
 
 
-def resolve_report_path(
-    config_controller: Any, curator_config: Optional[Dict[str, Any]]
-) -> Path:
+def resolve_report_path(config_controller: Any, curator_config: Optional[Dict[str, Any]]) -> Path:
     if curator_config and curator_config.get("output_path"):
         return cast(
             Path,
@@ -149,18 +147,16 @@ def resolve_report_path(
     return resolve_master_path(config_controller)
 
 
-def is_report_writable(
-    config_controller: Any, curator_config: Optional[Dict[str, Any]]
-) -> bool:
+def is_report_writable(config_controller: Any, curator_config: Optional[Dict[str, Any]]) -> bool:
     """Check that the target report file is not locked by Excel."""
     if not curator_config:
-        return cast(bool, check_master_lock(config_controller))
+        return check_master_lock(config_controller)
     path = resolve_report_path(config_controller, curator_config)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         return False
-    return cast(bool, is_file_writable(str(path)))
+    return is_file_writable(str(path))
 
 
 def build_drive_letters_fn(config_controller: Any) -> Callable[[], tuple[str, ...]]:

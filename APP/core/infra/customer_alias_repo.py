@@ -146,7 +146,7 @@ class CustomerAliasRepository:
             with self._lock:
                 self._cache = None
             logger.info("Added alias: %r ↔ %r", master, rsch)
-            return int(cursor.lastrowid)
+            return int(cursor.lastrowid or 0)
         except Exception as e:
             try:
                 conn.rollback()

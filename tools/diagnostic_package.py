@@ -230,8 +230,8 @@ def _anonymised_log_tail(log_path: Path, n: int = 50) -> list[str]:
         from core.shared.path_scrub import scrub_path
     except Exception:
 
-        def scrub_path(s: str) -> str:
-            return s
+        def scrub_path(value: str) -> str:
+            return value
 
     amount_re = re.compile(r"\d{3,}[.,]\d{2}")
     try:

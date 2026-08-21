@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import platform
 import sys
+from typing import cast
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, _as_icon, card_container, stat_card
@@ -39,13 +40,17 @@ def build_diagnostics_view(
     kpi_strip = ft.Row(
         controls=[
             stat_card(
-                "Среда Python", python_ver, f"ОС: {os_info[:16]}", ft.Icons.TERMINAL, width=170
+                "Среда Python",
+                python_ver,
+                f"ОС: {os_info[:16]}",
+                cast(str, ft.Icons.TERMINAL),
+                width=170,
             ),
             stat_card(
                 "Calamine Reader",
                 calamine_ver,
                 "Быстрый парсер Excel",
-                ft.Icons.FLASH_ON,
+                cast(str, ft.Icons.FLASH_ON),
                 AppTheme.SUCCESS,
                 width=170,
             ),
@@ -53,7 +58,7 @@ def build_diagnostics_view(
                 "OpenPyXL",
                 openpyxl_ver,
                 "Форматирование ячеек",
-                ft.Icons.GRID_ON,
+                cast(str, ft.Icons.GRID_ON),
                 AppTheme.INFO,
                 width=170,
             ),
@@ -61,7 +66,7 @@ def build_diagnostics_view(
                 "База SQLite",
                 "cache.db",
                 "WAL-режим включен",
-                ft.Icons.STORAGE,
+                cast(str, ft.Icons.STORAGE),
                 ft.Colors.GREY_500,
                 width=180,
             ),
@@ -130,7 +135,7 @@ def build_diagnostics_view(
         ),
         title="Обслуживание локальной базы SQLite (cache.db) и диагностика",
         subtitle="Проверка индексов, очистка сессий старше 14 дней, сжатие БД и выгрузка отчетов для поддержки",
-        icon=ft.Icons.STORAGE,
+        icon=cast(str, ft.Icons.STORAGE),
     )
 
     # 3. Live Logs Viewer
@@ -210,7 +215,7 @@ def build_diagnostics_view(
             expand=True,
         ),
         title="Журнал событий (Live Logs)",
-        icon=ft.Icons.RECEIPT_LONG,
+        icon=cast(str, ft.Icons.RECEIPT_LONG),
         expand=True,
     )
 
