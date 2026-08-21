@@ -73,7 +73,7 @@ def build_diagnostics_view(
     # 2. Database Maintenance Card
     db_status_text = ft.Text("Статус базы данных: Не проверялся", size=12)
 
-    def _check_db(e: ft.ControlEvent) -> None:
+    def _check_db() -> None:
         ok, msg = bridge.check_db_integrity()
         if ok:
             db_status_text.value = "✓ Целостность SQLite: PRAGMA integrity_check пройден (OK)"
@@ -85,7 +85,7 @@ def build_diagnostics_view(
             state.show_toast(f"Ошибка БД: {msg}", "error")
         page.update()
 
-    def _export_diag_zip(e: ft.ControlEvent) -> None:
+    def _export_diag_zip() -> None:
         zip_path = bridge.export_diagnostic_package()
         if zip_path:
             page.update()
@@ -147,7 +147,7 @@ def build_diagnostics_view(
         expand=True,
     )
 
-    def _copy_logs(e: ft.ControlEvent) -> None:
+    def _copy_logs() -> None:
         text = "\n".join(state.recent_logs) if state.recent_logs else "Нет записей в логе"
         try:
             if hasattr(page, "set_clipboard"):
@@ -156,7 +156,7 @@ def build_diagnostics_view(
         except Exception as ex:
             state.show_toast(f"Не удалось скопировать: {ex}", "error")
 
-    def _open_logs_folder(e: ft.ControlEvent) -> None:
+    def _open_logs_folder() -> None:
         logs_dir = bridge.app_root / "logs"
         if not logs_dir.exists():
             logs_dir.mkdir(parents=True, exist_ok=True)

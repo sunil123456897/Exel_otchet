@@ -33,7 +33,7 @@ def build_rsch_view(
             page.services.extend([file_picker, folder_picker])
 
     # Async Picker Handlers
-    async def _pick_files_async():
+    async def _pick_files_async() -> None:
         try:
             selected = await file_picker.pick_files(
                 dialog_title="Выберите файлы выписок или реестров РСЧ",
@@ -43,32 +43,22 @@ def build_rsch_view(
             if selected:
                 added = 0
                 for f in selected:
-                    p = Path(f.path)
-                    if p not in state.rsch_sources:
-                        state.rsch_sources.append(p)
-                        added += 1
+                    if f.path:
+                        p = Path(f.path)
+                        if p not in state.rsch_sources:
+                            state.rsch_sources.append(p)
+                            added += 1
                 if added > 0:
                     state.show_toast(f"Добавлено файлов: {added}", "success")
                 state.notify()
         except Exception as ex:
             state.show_toast(f"Ошибка выбора файлов: {ex}", "error")
 
-    def _pick_files_handler(e: ft.ControlEvent) -> None:
+    def _pick_files_handler() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_files_async)
-        else:
-            try:
-                res = file_picker.pick_files(
-                    allow_multiple=True, allowed_extensions=["xlsx", "xlsb", "xlsm"]
-                )
-                if res and hasattr(res, "__iter__"):
-                    for f in res:
-                        state.rsch_sources.append(Path(f.path))
-                    state.notify()
-            except Exception:
-                pass
 
-    async def _pick_dir_async():
+    async def _pick_dir_async() -> None:
         try:
             dir_path = await folder_picker.get_directory_path(
                 dialog_title="Выберите папку с файлами РСЧ",
@@ -90,23 +80,13 @@ def build_rsch_view(
         except Exception as ex:
             state.show_toast(f"Ошибка выбора папки: {ex}", "error")
 
-    def _pick_dir_handler(e: ft.ControlEvent) -> None:
+    def _pick_dir_handler() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_dir_async)
-        else:
-            try:
-                d = folder_picker.get_directory_path()
-                if d and isinstance(d, str):
-                    for f in Path(d).glob("*.xls*"):
-                        if not f.name.startswith("~$") and f not in state.rsch_sources:
-                            state.rsch_sources.append(f)
-                    state.notify()
-            except Exception:
-                pass
 
     # 2. Date Picker
-    def _set_rsch_date(e: ft.ControlEvent) -> None:
-        val = getattr(e.control, "value", None)
+    def _set_rsch_date(e: ft.Event[ft.DatePicker]) -> None:
+        val = e.control.value
         if isinstance(val, (_dt.date, _dt.datetime)):
             state.target_date = val if isinstance(val, _dt.date) else val.date()
             state.notify()
@@ -118,7 +98,7 @@ def build_rsch_view(
 
     # Calculate statistics
     total_bytes = 0
-    source_items = []
+    source_items: list[ft.Control] = []
     for src in state.rsch_sources:
         try:
             sz = src.stat().st_size if src.exists() else 0
@@ -299,6 +279,7 @@ def build_rsch_view(
     )
 
     # Empty State Hero Dropzone
+    file_list_content: ft.Control
     if len(state.rsch_sources) == 0:
         file_list_content = ft.Container(
             content=ft.Column(

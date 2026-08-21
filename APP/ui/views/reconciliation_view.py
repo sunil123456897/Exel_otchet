@@ -53,63 +53,43 @@ def build_reconciliation_view(
         rsch_text.value = str(rsch_path_val[0])
         page.update()
 
-    async def _pick_master_async():
+    async def _pick_master_async() -> None:
         try:
             files = await master_picker.pick_files(
                 dialog_title="Выберите файл Master-Report (Сводный отчет)",
                 allow_multiple=False,
                 allowed_extensions=["xlsx", "xlsb"],
             )
-            if files and len(files) > 0:
+            if files and len(files) > 0 and files[0].path:
                 master_path_val[0] = Path(files[0].path)
                 _update_texts()
                 state.show_toast("Мастер-отчет выбран", "info")
         except Exception as ex:
             state.show_toast(f"Ошибка выбора мастер-отчета: {ex}", "error")
 
-    def _pick_master(e: ft.ControlEvent) -> None:
+    def _pick_master() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_master_async)
-        else:
-            try:
-                files = master_picker.pick_files(
-                    allow_multiple=False, allowed_extensions=["xlsx", "xlsb"]
-                )
-                if files and len(files) > 0:
-                    master_path_val[0] = Path(files[0].path)
-                    _update_texts()
-            except Exception:
-                pass
 
-    async def _pick_rsch_async():
+    async def _pick_rsch_async() -> None:
         try:
             files = await rsch_picker.pick_files(
                 dialog_title="Выберите файл отчета РСЧ",
                 allow_multiple=False,
                 allowed_extensions=["xlsx", "xlsb"],
             )
-            if files and len(files) > 0:
+            if files and len(files) > 0 and files[0].path:
                 rsch_path_val[0] = Path(files[0].path)
                 _update_texts()
                 state.show_toast("Файл РСЧ выбран", "info")
         except Exception as ex:
             state.show_toast(f"Ошибка выбора файла РСЧ: {ex}", "error")
 
-    def _pick_rsch(e: ft.ControlEvent) -> None:
+    def _pick_rsch() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_rsch_async)
-        else:
-            try:
-                files = rsch_picker.pick_files(
-                    allow_multiple=False, allowed_extensions=["xlsx", "xlsb"]
-                )
-                if files and len(files) > 0:
-                    rsch_path_val[0] = Path(files[0].path)
-                    _update_texts()
-            except Exception:
-                pass
 
-    def _use_latest_files(e: ft.ControlEvent) -> None:
+    def _use_latest_files() -> None:
         m, r = bridge.get_suggested_reconciliation_files()
         if m:
             master_path_val[0] = m
@@ -118,7 +98,7 @@ def build_reconciliation_view(
         _update_texts()
         state.show_toast("Подставлены последние файлы отчетов из папки output/", "success")
 
-    def _set_date(e: ft.ControlEvent) -> None:
+    def _set_date(e: ft.Event[ft.DatePicker]) -> None:
         val = getattr(e.control, "value", None)
         if isinstance(val, (_dt.date, _dt.datetime)):
             state.target_date = val if isinstance(val, _dt.date) else val.date()

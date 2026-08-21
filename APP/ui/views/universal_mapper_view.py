@@ -7,7 +7,7 @@ Allows e-commerce (Wildberries / Ozon vs 1C), bank vs invoices, inventory vs led
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, cast
 
 import flet as ft
 
@@ -121,14 +121,14 @@ def build_universal_mapper_view(
         if auto_map.get("date_col") and auto_map["date_col"] in headers:
             col_date_dd.value = auto_map["date_col"]
 
-    async def _pick_file_a_async():
+    async def _pick_file_a_async() -> None:
         try:
             files = await picker_a.pick_files(
                 dialog_title="Выберите исходную таблицу (Файл А)",
                 allow_multiple=False,
                 allowed_extensions=["xlsx", "xlsb", "xlsm", "csv"],
             )
-            if files and len(files) > 0:
+            if files and len(files) > 0 and files[0].path:
                 p = Path(files[0].path)
                 file_a_path[0] = p
                 state.universal_file_a = p
@@ -151,14 +151,14 @@ def build_universal_mapper_view(
         except Exception as ex:
             state.show_toast(f"Ошибка чтения Файла А: {ex}", "error")
 
-    async def _pick_file_b_async():
+    async def _pick_file_b_async() -> None:
         try:
             files = await picker_b.pick_files(
                 dialog_title="Выберите контрольную таблицу (Файл Б)",
                 allow_multiple=False,
                 allowed_extensions=["xlsx", "xlsb", "xlsm", "csv"],
             )
-            if files and len(files) > 0:
+            if files and len(files) > 0 and files[0].path:
                 p = Path(files[0].path)
                 file_b_path[0] = p
                 state.universal_file_b = p
@@ -181,35 +181,13 @@ def build_universal_mapper_view(
         except Exception as ex:
             state.show_toast(f"Ошибка чтения Файла Б: {ex}", "error")
 
-    def _on_pick_a(e: ft.ControlEvent) -> None:
+    def _on_pick_a() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_file_a_async)
-        else:
-            try:
-                res = picker_a.pick_files(
-                    allow_multiple=False, allowed_extensions=["xlsx", "xlsb", "xlsm", "csv"]
-                )
-                if res and len(res) > 0:
-                    file_a_path[0] = Path(res[0].path)
-                    path_a_text.value = file_a_path[0].name
-                    page.update()
-            except Exception:
-                pass
 
-    def _on_pick_b(e: ft.ControlEvent) -> None:
+    def _on_pick_b() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_file_b_async)
-        else:
-            try:
-                res = picker_b.pick_files(
-                    allow_multiple=False, allowed_extensions=["xlsx", "xlsb", "xlsm", "csv"]
-                )
-                if res and len(res) > 0:
-                    file_b_path[0] = Path(res[0].path)
-                    path_b_text.value = file_b_path[0].name
-                    page.update()
-            except Exception:
-                pass
 
     def _apply_preset(preset_name: str) -> None:
         state.show_toast(f"Применен пресет: {preset_name}", "info")
@@ -226,7 +204,7 @@ def build_universal_mapper_view(
             )
         page.update()
 
-    def _run_reconciliation(e: ft.ControlEvent | None = None) -> None:
+    def _run_reconciliation() -> None:
         if not file_a_path[0] or not file_a_path[0].exists():
             state.show_toast("Выберите Файл А", "warning")
             return
@@ -428,7 +406,7 @@ def build_universal_mapper_view(
     # Results Preview Card (if available)
     results_card = None
     if last_res and last_res.matches:
-        preview_rows = []
+        preview_rows: list[ft.DataRow] = []
         for m in last_res.matches[:8]:
             st_type = (
                 "success"
@@ -472,12 +450,14 @@ def build_universal_mapper_view(
                 controls=[
                     ft.DataTable(
                         columns=[
-                            ft.DataColumn(ft.Text("Статус")),
-                            ft.DataColumn(ft.Text("Файл А: Название")),
-                            ft.DataColumn(ft.Text("Файл А: Сумма"), numeric=True),
-                            ft.DataColumn(ft.Text("Файл Б: Название")),
-                            ft.DataColumn(ft.Text("Файл Б: Сумма"), numeric=True),
-                            ft.DataColumn(ft.Text("Дельта (Расхождение)"), numeric=True),
+                            ft.DataColumn(label=cast(Any, ft.Text("Статус"))),
+                            ft.DataColumn(label=cast(Any, ft.Text("Файл А: Название"))),
+                            ft.DataColumn(label=cast(Any, ft.Text("Файл А: Сумма")), numeric=True),
+                            ft.DataColumn(label=cast(Any, ft.Text("Файл Б: Название"))),
+                            ft.DataColumn(label=cast(Any, ft.Text("Файл Б: Сумма")), numeric=True),
+                            ft.DataColumn(
+                                label=cast(Any, ft.Text("Дельта (Расхождение)")), numeric=True
+                            ),
                         ],
                         rows=preview_rows,
                         heading_row_height=36,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+from typing import Any, cast
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, card_container, hotkey_badge, stat_card, status_badge
@@ -17,7 +18,7 @@ def build_consolidation_view(
     """Build the modern consolidation dashboard with rich user experience."""
 
     # 1. Mode Switcher (День / Период)
-    def on_mode_change(e: ft.ControlEvent) -> None:
+    def on_mode_change(e: ft.Event[ft.SegmentedButton]) -> None:
         selected_val = getattr(e.control, "selected", [])
         state.period_mode = "period" in selected_val
         state.notify()
@@ -34,19 +35,19 @@ def build_consolidation_view(
     )
 
     # 2. Date Pickers (Dialog controls)
-    def _set_target_date(e: ft.ControlEvent) -> None:
+    def _set_target_date(e: ft.Event[ft.DatePicker]) -> None:
         val = getattr(e.control, "value", None)
         if isinstance(val, (_dt.date, _dt.datetime)):
             state.target_date = val if isinstance(val, _dt.date) else val.date()
             state.notify()
 
-    def _set_start_date(e: ft.ControlEvent) -> None:
+    def _set_start_date(e: ft.Event[ft.DatePicker]) -> None:
         val = getattr(e.control, "value", None)
         if isinstance(val, (_dt.date, _dt.datetime)):
             state.start_date = val if isinstance(val, _dt.date) else val.date()
             state.notify()
 
-    def _set_end_date(e: ft.ControlEvent) -> None:
+    def _set_end_date(e: ft.Event[ft.DatePicker]) -> None:
         val = getattr(e.control, "value", None)
         if isinstance(val, (_dt.date, _dt.datetime)):
             state.end_date = val if isinstance(val, _dt.date) else val.date()
@@ -65,7 +66,7 @@ def build_consolidation_view(
         on_change=_set_end_date,
     )
 
-    date_controls = []
+    date_controls: list[ft.Control] = []
     if not state.period_mode:
         date_controls.extend(
             [
@@ -126,7 +127,7 @@ def build_consolidation_view(
     )
 
     # 4. Curator Selector
-    def _on_curator_select(e: ft.ControlEvent) -> None:
+    def _on_curator_select(e: ft.Event[ft.Dropdown]) -> None:
         if hasattr(e.control, "value") and e.control.value:
             state.selected_curator = e.control.value
             state.notify()
@@ -165,7 +166,7 @@ def build_consolidation_view(
             shape=ft.RoundedRectangleBorder(radius=6),
         ),
         disabled=state.is_busy,
-        on_click=lambda e: bridge.run_consolidation(),
+        on_click=lambda: bridge.run_consolidation(),
     )
 
     # Parameters Card
@@ -175,7 +176,7 @@ def build_consolidation_view(
                 ft.Row(
                     controls=[
                         ft.Row(
-                            controls=[mode_segmented] + date_controls,
+                            controls=[mode_segmented, *date_controls],
                             spacing=6,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
@@ -307,9 +308,14 @@ def build_consolidation_view(
 
     emp_table = ft.DataTable(
         columns=[
-            ft.DataColumn(ft.Text("Сотрудник / Отдел", weight=ft.FontWeight.BOLD, size=12)),
-            ft.DataColumn(ft.Text("Файлов", weight=ft.FontWeight.BOLD, size=12), numeric=True),
-            ft.DataColumn(ft.Text("Статус", weight=ft.FontWeight.BOLD, size=12)),
+            ft.DataColumn(
+                label=cast(Any, ft.Text("Сотрудник / Отдел", weight=ft.FontWeight.BOLD, size=12))
+            ),
+            ft.DataColumn(
+                label=cast(Any, ft.Text("Файлов", weight=ft.FontWeight.BOLD, size=12)),
+                numeric=True,
+            ),
+            ft.DataColumn(label=cast(Any, ft.Text("Статус", weight=ft.FontWeight.BOLD, size=12))),
         ],
         rows=emp_rows
         if emp_rows
@@ -329,12 +335,12 @@ def build_consolidation_view(
     )
 
     # Search and Filter Toolbar
-    def _on_search_change(e: ft.ControlEvent) -> None:
-        state.employee_filter_query = e.control.value
+    def _on_search_change(e: ft.Event[ft.TextField]) -> None:
+        state.employee_filter_query = e.control.value or ""
         state.notify()
 
-    def _on_missing_toggle(e: ft.ControlEvent) -> None:
-        state.filter_missing_files_only = e.control.value
+    def _on_missing_toggle(e: ft.Event[ft.Checkbox]) -> None:
+        state.filter_missing_files_only = bool(e.control.value)
         state.notify()
 
     table_toolbar = ft.Row(
@@ -356,7 +362,7 @@ def build_consolidation_view(
                 icon=ft.Icons.REFRESH,
                 tooltip="Пересканировать файлы (F5)",
                 icon_size=18,
-                on_click=lambda e: bridge.refresh_network_and_employees(),
+                on_click=lambda: bridge.refresh_network_and_employees(),
             ),
         ],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -383,7 +389,7 @@ def build_consolidation_view(
     sessions_card = None
     recent_s = getattr(state, "recent_sessions", None) or getattr(state, "recent_outputs", None)
     if recent_s:
-        session_rows = []
+        session_rows: list[ft.Control] = []
         for s in recent_s[:5]:
             status_text = s.get("status", "unknown")
             is_ok = status_text == "completed"
@@ -421,7 +427,7 @@ def build_consolidation_view(
         )
 
     # Assemble View Content
-    view_content = [
+    view_content: list[ft.Control] = [
         kpi_strip,
         params_card,
         table_card,

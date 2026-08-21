@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
+from typing import Any, cast
 import flet as ft
 
 _APP_DIR = Path(__file__).resolve().parents[1]
@@ -44,10 +45,10 @@ def main(page: ft.Page) -> None:
     from core import __version__
 
     page.title = f"Master-Report v{__version__} | Financial Consolidator"
-    page.window_width = 1180
-    page.window_height = 860
-    page.window_min_width = 800
-    page.window_min_height = 600
+    page.window.width = 1180
+    page.window.height = 860
+    page.window.min_width = 800
+    page.window.min_height = 600
     page.padding = 0
     page.spacing = 0
 
@@ -113,7 +114,15 @@ def main(page: ft.Page) -> None:
             )
             for key, desc in shortcuts_data
         ]
-        dialog = ft.AlertDialog(
+
+        def _close_dialog() -> None:
+            if hasattr(page, "close"):
+                page.close(dialog)
+            else:
+                setattr(dialog, "open", False)
+                page.update()
+
+        dialog: ft.AlertDialog = ft.AlertDialog(
             title=ft.Row(
                 controls=[
                     ft.Icon(ft.Icons.KEYBOARD, color=AppTheme.PRIMARY, size=22),
@@ -124,8 +133,12 @@ def main(page: ft.Page) -> None:
             content=ft.Container(
                 content=ft.DataTable(
                     columns=[
-                        ft.DataColumn(ft.Text("Сочетание клавиш", weight=ft.FontWeight.BOLD)),
-                        ft.DataColumn(ft.Text("Действие", weight=ft.FontWeight.BOLD)),
+                        ft.DataColumn(
+                            label=cast(Any, ft.Text("Сочетание клавиш", weight=ft.FontWeight.BOLD))
+                        ),
+                        ft.DataColumn(
+                            label=cast(Any, ft.Text("Действие", weight=ft.FontWeight.BOLD))
+                        ),
                     ],
                     rows=rows,
                 ),
@@ -135,11 +148,7 @@ def main(page: ft.Page) -> None:
                 ft.Button(
                     content="Понятно",
                     style=ft.ButtonStyle(color="#ffffff", bgcolor=AppTheme.PRIMARY),
-                    on_click=lambda e: (
-                        page.close(dialog)
-                        if hasattr(page, "close")
-                        else setattr(dialog, "open", False) or page.update()
-                    ),
+                    on_click=_close_dialog,
                 )
             ],
             actions_alignment=ft.MainAxisAlignment.END,

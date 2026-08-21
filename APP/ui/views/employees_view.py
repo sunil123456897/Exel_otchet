@@ -53,35 +53,25 @@ def build_employees_view(
         expand=True,
     )
 
-    async def _pick_emp_file_async():
+    async def _pick_emp_file_async() -> None:
         try:
             files = await emp_file_picker.pick_files(
                 dialog_title="Выберите отчет сотрудника (.xlsx / .xlsb)",
                 allow_multiple=False,
                 allowed_extensions=["xlsx", "xlsb", "xlsm"],
             )
-            if files and len(files) > 0:
+            if files and len(files) > 0 and files[0].path:
                 new_emp_file.value = files[0].path
                 page.update()
                 state.show_toast("Файл выбран", "info")
         except Exception as ex:
             state.show_toast(f"Ошибка выбора файла: {ex}", "error")
 
-    def _on_pick_file(e: ft.ControlEvent) -> None:
+    def _on_pick_file() -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_emp_file_async)
-        else:
-            try:
-                res = emp_file_picker.pick_files(
-                    allow_multiple=False, allowed_extensions=["xlsx", "xlsb", "xlsm"]
-                )
-                if res and len(res) > 0:
-                    new_emp_file.value = res[0].path
-                    page.update()
-            except Exception:
-                pass
 
-    def _save_new_employee(e: ft.ControlEvent | None = None) -> None:
+    def _save_new_employee() -> None:
         name = (new_emp_name.value or "").strip()
         f_path = (new_emp_file.value or "").strip()
         if not name:
@@ -92,8 +82,12 @@ def build_employees_view(
             new_emp_file.value = ""
             _update_view()
 
-    new_emp_name.on_submit = lambda e: new_emp_file.focus()
-    new_emp_file.on_submit = lambda e: _save_new_employee()
+    def _focus_new_emp_file() -> None:
+        if hasattr(page, "run_task"):
+            page.run_task(new_emp_file.focus)
+
+    new_emp_name.on_submit = _focus_new_emp_file
+    new_emp_file.on_submit = _save_new_employee
 
     add_btn = ft.Button(
         content="Сохранить",
@@ -167,9 +161,9 @@ def build_employees_view(
                 )
             ]
 
-        cards = []
+        cards: list[ft.Control] = []
         for emp_name, files, has_files in filtered:
-            file_list_items = []
+            file_list_items: list[ft.Control] = []
             for f in files:
                 p_str = f.get("path", "") if isinstance(f, dict) else str(f)
                 file_list_items.append(
@@ -203,7 +197,7 @@ def build_employees_view(
                 dark_mode=state.dark_mode,
             )
 
-            def _delete_emp_handler(name=emp_name):
+            def _delete_emp_handler(name: str = emp_name) -> None:
                 if bridge.delete_employee(name):
                     _update_view()
 
@@ -273,16 +267,20 @@ def build_employees_view(
 
         return cards
 
-    def _update_view():
+    def _update_view() -> None:
         list_container.content = ft.ListView(controls=_render_cards(), spacing=6, expand=True)
         page.update()
 
-    def _on_search_change(e: ft.ControlEvent) -> None:
-        search_q[0] = e.control.value
+    def _on_search_change(e: ft.Event[ft.TextField]) -> None:
+        search_q[0] = e.control.value or ""
         _update_view()
 
-    def _on_missing_toggle(e: ft.ControlEvent) -> None:
-        only_missing[0] = e.control.value
+    def _on_missing_toggle(e: ft.Event[ft.Checkbox]) -> None:
+        only_missing[0] = bool(e.control.value)
+        _update_view()
+
+    def _refresh_data() -> None:
+        bridge.refresh_network_and_employees()
         _update_view()
 
     toolbar = ft.Row(
@@ -305,7 +303,7 @@ def build_employees_view(
                         icon=ft.Icons.REFRESH,
                         tooltip="Обновить список (F5)",
                         icon_size=18,
-                        on_click=lambda e: (bridge.refresh_network_and_employees(), _update_view()),
+                        on_click=_refresh_data,
                     ),
                 ],
                 spacing=8,
