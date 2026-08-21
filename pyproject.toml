@@ -21,6 +21,14 @@ ignore = ["E402", "E501", "E701"]
 "APP/core/domain/__init__.py" = ["F401"]
 "APP/core/infra/__init__.py" = ["F401"]
 
+[tool.mypy]
+# Пакетный корень приложения: импорты в коде начинаются с "core."/"ui.",
+# поэтому mypy должен резолвить модули относительно APP/, а не репозитория.
+# Без этого (с --ignore-missing-imports) все внутренние импорты молча
+# становились Any и межмодульная типизация не проверялась вовсе.
+mypy_path = "APP"
+explicit_package_bases = true
+
 [tool.pytest.ini_options]
 addopts = "-p no:cacheprovider"
 testpaths = ["tests"]

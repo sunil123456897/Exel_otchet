@@ -61,7 +61,7 @@ def main() -> int:
         return ruff.returncode
 
     print("=== [3/3] mypy: strict gate ===")
-    mypy = _run([py, "-m", "mypy", str(APP_DIR),
+    mypy = _run([py, "-m", "mypy", "-p", "core", "-p", "ui",
                  "--ignore-missing-imports", "--strict", "--no-error-summary"])
     current_lines = _normalise(mypy.stdout + mypy.stderr)
 
