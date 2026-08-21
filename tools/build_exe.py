@@ -103,11 +103,11 @@ def _build_argv(output_dir: Path, keep_console: bool) -> list[str]:
         "--standalone",
         "--include-package=core",
         "--include-package=ui",
+        # flet >= 0.23: flet_core/flet_runtime слиты в один пакет `flet`
+        # (в 0.86 отдельных дистрибутивов больше нет — Nuitka падает с
+        # "failed to locate package 'flet_core'").
         "--include-package=flet",
-        "--include-package=flet_core",
-        "--include-package=flet_runtime",
         "--include-package-data=flet",
-        "--include-package-data=flet_runtime",
         f"--output-dir={output_dir}",
         # Auto-download MinGW64 gcc on first build instead of prompting.
         "--assume-yes-for-downloads",
