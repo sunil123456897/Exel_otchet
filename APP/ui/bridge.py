@@ -1,0 +1,467 @@
+"""Bridge connecting Modern UI State with Master-Report Backend Services."""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+_APP_DIR = Path(__file__).resolve().parents[1]
+_REPO_ROOT = _APP_DIR.parent
+if str(_APP_DIR) not in sys.path:
+    sys.path.insert(0, str(_APP_DIR))
+
+from core.bootstrap import Bootstrap
+from core.app_controller import AppController
+from core.infra.config_controller import ConfigController
+from core.infra.customer_alias_repo import CustomerAliasRepository
+from core.infra.utils import open_path
+from ui.state import AppState
+
+logger = logging.getLogger("UIBridge")
+
+
+class BackendBridge:
+    """Orchestrates operations between Modern UI AppState and Core Services."""
+
+    def __init__(self, state: AppState) -> None:
+        self.state = state
+        self.app_root = _APP_DIR
+        self.config_path = self.app_root / "config.yaml"
+
+        # Initialize Backend Core
+        self.cfg_ctl: ConfigController
+        self.app_ctl: AppController
+        self.db: Any
+        self.alias_repo: CustomerAliasRepository
+
+        self._init_backend()
+
+    def _init_backend(self) -> None:
+        """Bootstrap the core application dependencies."""
+        try:
+            self.cfg_ctl, self.app_ctl, self.db = Bootstrap.setup(
+                self.app_root, str(self.config_path)
+            )
+            self.alias_repo = getattr(self.app_ctl, "alias_repo", None) or CustomerAliasRepository(
+                self.db
+            )
+            self.refresh_network_and_employees()
+        except Exception as e:
+            logger.critical("Failed to bootstrap backend: %s", e, exc_info=True)
+            self.state.show_toast(f"Ошибка инициализации ядра: {e}", "error")
+
+    def refresh_network_and_employees(self) -> None:
+        """Scan network drives and discover employee files."""
+
+        def _task() -> None:
+            try:
+                # Check configured network drives (e.g. Q:, Z:)
+                drive_letters = self.cfg_ctl.config.get("network", {}).get(
+                    "drive_letters", ["Q", "Z"]
+                )
+                drive_status = {}
+                for d in drive_letters:
+                    root = f"{d}:\\"
+                    drive_status[d] = os.path.exists(root)
+                self.state.network_drive_status = drive_status
+
+                # Load employee map from discovery service
+                emp_map = self.app_ctl._get_employees_map(allow_network_scan=False)
+                self.state.employees_map = emp_map
+                self.state.notify()
+            except Exception as e:
+                logger.error("Error refreshing employees/drives: %s", e)
+
+        threading.Thread(target=_task, daemon=True).start()
+
+    # ──────────────────────────────────────────────────────────
+    # 1. Consolidation (Master Report / Curators)
+    # ──────────────────────────────────────────────────────────
+
+    def run_consolidation(self) -> None:
+        """Run consolidation for single day or period."""
+        if self.state.is_busy:
+            return
+
+        curator = None if self.state.selected_curator == "all" else self.state.selected_curator
+        curator_title = {
+            "all": "Общий отчет",
+            "boris": "Отчет Бориса",
+            "ivan": "Отчет Ивана",
+        }.get(self.state.selected_curator, "Консолидация")
+
+        self.state.start_operation(f"Консолидация ({curator_title})")
+
+        def _on_progress(pct: float) -> None:
+            self.state.update_progress(pct)
+
+        def _on_current_file(filename: str, idx: int, total: int) -> None:
+            self.state.update_progress(
+                self.state.progress_value * 100,
+                file_info=f"Файл {idx}/{total}: {filename}",
+            )
+
+        def _on_complete(success: bool, msg: str, output_path: Optional[Path]) -> None:
+            self.state.end_operation(success, msg, output_path)
+
+        def _worker() -> None:
+            try:
+                if self.state.period_mode:
+                    self.app_ctl.run_consolidation_month(
+                        start_date=self.state.start_date,
+                        end_date=self.state.end_date,
+                        on_progress=_on_progress,
+                        on_complete=_on_complete,
+                        curator=curator,
+                        cancel_event=self.state.cancel_event,
+                        on_current_file=_on_current_file,
+                    )
+                else:
+                    self.app_ctl.run_consolidation(
+                        selected_date=self.state.target_date,
+                        on_progress=_on_progress,
+                        on_complete=_on_complete,
+                        curator=curator,
+                        cancel_event=self.state.cancel_event,
+                        on_current_file=_on_current_file,
+                    )
+            except Exception as e:
+                logger.exception("Consolidation worker error: %s", e)
+                self.state.end_operation(False, f"Ошибка консолидации: {e}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ──────────────────────────────────────────────────────────
+    # 2. RSCH (Bank accounts control report)
+    # ──────────────────────────────────────────────────────────
+
+    def run_rsch(self, sources: List[Path], output_dir: Optional[Path] = None) -> None:
+        """Build RSCH report from source workbooks."""
+        if self.state.is_busy:
+            return
+
+        if not sources:
+            self.state.show_toast("Выберите хотя бы один файл или папку РСЧ", "warning")
+            return
+
+        self.state.start_operation("Сборка отчета РСЧ")
+
+        out_path = (
+            output_dir or self.app_root / "output"
+        ) / f"РСЧ_{self.state.target_date.strftime('%d.%m.%Y')}.xlsx"
+
+        def _on_progress(pct: float) -> None:
+            self.state.update_progress(pct)
+
+        def _on_complete(success: bool, msg: str, output_path: Optional[Path]) -> None:
+            self.state.end_operation(success, msg, output_path)
+
+        def _worker() -> None:
+            try:
+                self.app_ctl.run_rsch_report(
+                    source_paths=sources,
+                    output_path=out_path,
+                    selected_date=self.state.target_date,
+                    on_complete=_on_complete,
+                    cancel_event=self.state.cancel_event,
+                    on_progress=_on_progress,
+                )
+            except Exception as e:
+                logger.exception("RSCH worker error: %s", e)
+                self.state.end_operation(False, f"Ошибка РСЧ: {e}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ──────────────────────────────────────────────────────────
+    # 3. Reconciliation (Сверка)
+    # ──────────────────────────────────────────────────────────
+
+    def run_reconciliation(
+        self, master_paths: Dict[str, Path], rsch_path: Path, output_path: Path
+    ) -> None:
+        """Run discrepancy reconciliation."""
+        if self.state.is_busy:
+            return
+
+        self.state.start_operation("Сверка Master vs РСЧ")
+
+        def _on_complete(success: bool, msg: str, out_p: Optional[Path]) -> None:
+            self.state.end_operation(success, msg, out_p)
+
+        def _worker() -> None:
+            try:
+                self.app_ctl.run_reconciliation_report(
+                    master_paths=master_paths,
+                    rsch_path=rsch_path,
+                    output_path=output_path,
+                    selected_date=self.state.target_date,
+                    on_complete=_on_complete,
+                    cancel_event=self.state.cancel_event,
+                )
+            except Exception as e:
+                logger.exception("Reconciliation worker error: %s", e)
+                self.state.end_operation(False, f"Ошибка сверки: {e}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ──────────────────────────────────────────────────────────
+    # 4. Customer Aliases CRUD
+    # ──────────────────────────────────────────────────────────
+
+    def get_all_aliases(self) -> List[Dict[str, Any]]:
+        """Fetch all customer aliases from SQLite."""
+        try:
+            aliases = self.alias_repo.get_all_aliases()
+            return [
+                {
+                    "id": a.id,
+                    "master_customer": a.master_customer,
+                    "rsch_customer": a.rsch_customer,
+                    "notes": a.notes,
+                }
+                for a in aliases
+            ]
+        except Exception as e:
+            logger.error("Error fetching aliases: %s", e)
+            return []
+
+    def save_alias(self, master_name: str, rsch_name: str, notes: str = "") -> bool:
+        try:
+            self.alias_repo.add_alias(master_name, rsch_name, notes)
+            self.state.show_toast(f"Алиас '{master_name}' сохранен", "success")
+            return True
+        except Exception as e:
+            self.state.show_toast(f"Ошибка сохранения алиаса: {e}", "error")
+            return False
+
+    def delete_alias(self, alias_id: int) -> bool:
+        try:
+            self.alias_repo.delete_alias(alias_id)
+            self.state.show_toast("Алиас удален", "info")
+            return True
+        except Exception as e:
+            self.state.show_toast(f"Ошибка удаления: {e}", "error")
+            return False
+
+    # ──────────────────────────────────────────────────────────
+    # 5. Employees Management (YAML)
+    # ──────────────────────────────────────────────────────────
+
+    def add_employee_with_file(self, emp_name: str, file_path: str = "") -> bool:
+        """Add or update employee and optional file path in employees.yaml."""
+        try:
+            emp_name = emp_name.strip()
+            if not emp_name:
+                self.state.show_toast("Имя сотрудника не может быть пустым", "warning")
+                return False
+            if hasattr(self, "cfg_ctl") and self.cfg_ctl:
+                self.cfg_ctl.add_employee(emp_name)
+                if file_path and file_path.strip():
+                    self.cfg_ctl.attach_files(emp_name, [file_path.strip()], append=True)
+            self.refresh_network_and_employees()
+            self.state.show_toast(f"Сотрудник '{emp_name}' успешно сохранен", "success")
+            return True
+        except Exception as e:
+            logger.error("Error adding employee: %s", e)
+            self.state.show_toast(f"Ошибка сохранения сотрудника: {e}", "error")
+            return False
+
+    def delete_employee(self, emp_name: str) -> bool:
+        """Remove employee from employees.yaml."""
+        try:
+            if hasattr(self, "cfg_ctl") and self.cfg_ctl:
+                self.cfg_ctl.delete_employee(emp_name)
+            self.refresh_network_and_employees()
+            self.state.show_toast(f"Сотрудник '{emp_name}' удален", "info")
+            return True
+        except Exception as e:
+            logger.error("Error deleting employee: %s", e)
+            self.state.show_toast(f"Ошибка удаления сотрудника: {e}", "error")
+            return False
+
+    # ──────────────────────────────────────────────────────────
+    # 6. Diagnostics & DB Maintenance
+    # ──────────────────────────────────────────────────────────
+
+    def get_integrity_warning(self) -> Optional[str]:
+        """Return integrity warning surfaced during bootstrap if any."""
+        return getattr(Bootstrap, "_integrity_warning", None)
+
+    def check_db_integrity(self) -> tuple[bool, str]:
+        try:
+            conn_mgr = getattr(self.app_ctl.persistence, "connection_manager", None)
+            if conn_mgr:
+                return conn_mgr.check_integrity()
+            return True, "OK"
+        except Exception as e:
+            return False, str(e)
+
+    def vacuum_db(self) -> None:
+        """Run SQLite vacuum and purge old sessions."""
+
+        def _task() -> None:
+            self.state.start_operation("Оптимизация базы данных")
+            try:
+                if hasattr(self.app_ctl.persistence, "purge_old_sessions"):
+                    self.app_ctl.persistence.purge_old_sessions(max_age_days=14)
+                conn = self.db.get_connection()
+                try:
+                    conn.execute("VACUUM;")
+                    conn.commit()
+                finally:
+                    conn.close()
+                self.state.end_operation(True, "База данных успешно оптимизирована")
+            except Exception as e:
+                self.state.end_operation(False, f"Ошибка оптимизации: {e}")
+
+        threading.Thread(target=_task, daemon=True).start()
+
+    def export_diagnostic_package(self) -> Optional[Path]:
+        """Build support diagnostic ZIP package (sanitized, no PII)."""
+        try:
+            import datetime as _dt_diag
+            from tools.diagnostic_package import build_diagnostic_package
+
+            timestamp = _dt_diag.datetime.now().strftime("%Y%m%d_%H%M%S")
+            out_dir = self.app_root / "output"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_zip = out_dir / f"diagnostic_package_{timestamp}.zip"
+            build_diagnostic_package(out_zip, repo_root=_REPO_ROOT)
+            self.state.show_toast(f"Диагностический архив создан: {out_zip.name}", "success")
+            return out_zip
+        except Exception as e:
+            logger.error("Error creating diagnostic package: %s", e)
+            self.state.show_toast(f"Ошибка создания диагностического пакета: {e}", "error")
+            return None
+
+    def open_file(self, path: Path | str) -> None:
+        """Open generated Excel file in default Windows app."""
+        try:
+            open_path(str(path))
+        except Exception as e:
+            self.state.show_toast(f"Не удалось открыть файл: {e}", "error")
+
+    def open_folder(self, path: Path | str) -> None:
+        """Reveal file or folder in Windows Explorer."""
+        try:
+            p = Path(path).resolve()
+            if p.is_file():
+                subprocess.Popen(["explorer", f"/select,{p}"])
+            elif p.is_dir():
+                subprocess.Popen(["explorer", str(p)])
+        except Exception as e:
+            self.state.show_toast(f"Не удалось открыть папку: {e}", "error")
+
+    def get_suggested_reconciliation_files(self) -> tuple[Optional[Path], Optional[Path]]:
+        """Find the most recently generated Master and RSCH reports."""
+        master_candidate: Optional[Path] = None
+        rsch_candidate: Optional[Path] = None
+
+        search_dirs = [self.app_root / "output", _REPO_ROOT / "output", self.app_root, _REPO_ROOT]
+
+        for d in search_dirs:
+            if not d.exists():
+                continue
+            for f in d.glob("*.xlsx"):
+                if f.name.startswith("~$"):
+                    continue
+                name_lower = f.name.lower()
+                if "master" in name_lower or "сводный" in name_lower:
+                    if not master_candidate or f.stat().st_mtime > master_candidate.stat().st_mtime:
+                        master_candidate = f
+                elif "рсч" in name_lower or "rsch" in name_lower:
+                    if not rsch_candidate or f.stat().st_mtime > rsch_candidate.stat().st_mtime:
+                        rsch_candidate = f
+
+        return master_candidate, rsch_candidate
+
+    def inspect_universal_file(
+        self, file_path: Path, sheet_name: Optional[str] = None
+    ) -> tuple[list[str], list[str], dict[str, Optional[str]]]:
+        """Inspect sheets and columns of any arbitrary Excel/CSV table."""
+        from core.infra.universal_mapper import inspect_table_headers, auto_detect_columns
+
+        sheets, headers, _ = inspect_table_headers(file_path, sheet_name)
+        auto_mapped = auto_detect_columns(headers)
+        return sheets, headers, auto_mapped
+
+    def run_universal_reconciliation_task(
+        self,
+        file_a: Path,
+        sheet_a: Optional[str],
+        name_a: Optional[str],
+        amt_a: str,
+        id_a: Optional[str],
+        date_a: Optional[str],
+        file_b: Path,
+        sheet_b: Optional[str],
+        name_b: Optional[str],
+        amt_b: str,
+        id_b: Optional[str],
+        date_b: Optional[str],
+        tolerance: str | float = "0.00",
+        output_path: Optional[Path] = None,
+    ) -> None:
+        """Run universal two-table reconciliation asynchronously in a background thread."""
+        if self.state.is_busy:
+            self.state.show_toast("Операция уже выполняется", "warning")
+            return
+
+        self.state.start_operation("Универсальная сверка таблиц")
+
+        def _task():
+            try:
+                import datetime as _dt_u
+                from core.infra.universal_mapper import (
+                    read_table_as_universal_rows,
+                    run_universal_reconciliation,
+                    export_universal_reconciliation_to_excel,
+                )
+
+                self.state.update_status("Чтение таблицы А...")
+                rows_a = read_table_as_universal_rows(file_a, sheet_a, name_a, amt_a, id_a, date_a)
+
+                self.state.update_status("Чтение таблицы Б...")
+                rows_b = read_table_as_universal_rows(file_b, sheet_b, name_b, amt_b, id_b, date_b)
+
+                self.state.update_status("Сопоставление строк и вычисление дельт...")
+                result = run_universal_reconciliation(
+                    rows_a=rows_a,
+                    rows_b=rows_b,
+                    file_a_name=file_a.name,
+                    file_b_name=file_b.name,
+                    tolerance=tolerance,
+                    alias_repo=self.alias_repo,
+                )
+                self.state.universal_last_result = result
+
+                ts = _dt_u.datetime.now().strftime("%Y%m%d_%H%M%S")
+                out_p = output_path or (
+                    self.app_root / "output" / f"Универсальная_Сверка_{ts}.xlsx"
+                )
+                self.state.update_status("Формирование итогового Excel-акта...")
+                export_universal_reconciliation_to_excel(result, out_p)
+
+                msg = (
+                    f"Сверка завершена! Сопоставлено: {result.total_matched} из "
+                    f"{len(rows_a) + len(rows_b)} ({result.match_rate_percent}%)"
+                )
+                self.state.end_operation(True, msg, out_p)
+            except Exception as err:
+                logger.error("Universal reconciliation failed: %s", err, exc_info=True)
+                self.state.end_operation(False, f"Ошибка универсальной сверки: {err}")
+
+        threading.Thread(target=_task, daemon=True).start()
+
+    def shutdown(self) -> None:
+        """Gracefully shut down backend services and close database."""
+        try:
+            if hasattr(self, "app_ctl") and self.app_ctl:
+                self.app_ctl.shutdown()
+        except Exception as e:
+            logger.error("Error shutting down backend: %s", e)
