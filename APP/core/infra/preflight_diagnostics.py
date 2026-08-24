@@ -6,9 +6,8 @@ import enum
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from core.infra.db_connection import SQLiteConnectionManager
 from core.infra.utils import path_exists_with_timeout
 
 logger = logging.getLogger("PreFlightHealth")
@@ -50,7 +49,7 @@ class PreFlightHealthChecker:
 
     def __init__(
         self,
-        db_manager: SQLiteConnectionManager,
+        db_manager: Any,
         template_path: Path,
         network_drives: Optional[List[str]] = None,
         timeout_seconds: float = 2.5,
@@ -60,9 +59,22 @@ class PreFlightHealthChecker:
         self.network_drives = network_drives or ["Q", "Z"]
         self.timeout_seconds = timeout_seconds
 
+    def _get_connection(self) -> Any:
+        if hasattr(self.db_manager, "get_connection") and callable(self.db_manager.get_connection):
+            return self.db_manager.get_connection()
+        if hasattr(self.db_manager, "connection_manager"):
+            cm = self.db_manager.connection_manager
+            if hasattr(cm, "get_connection") and callable(cm.get_connection):
+                return cm.get_connection()
+        if hasattr(self.db_manager, "_get_connection") and callable(
+            self.db_manager._get_connection
+        ):
+            return self.db_manager._get_connection()
+        raise AttributeError(f"{type(self.db_manager).__name__} has no get_connection method")
+
     def check_database(self) -> ComponentHealth:
         try:
-            conn = self.db_manager.get_connection()
+            conn = self._get_connection()
             try:
                 row = conn.execute("PRAGMA quick_check;").fetchone()
                 msg = row[0] if row else "unknown"

@@ -47,6 +47,9 @@ class SessionRepository(IPersistence):
     def _get_connection(self) -> sqlite3.Connection:
         return self.connection_manager.get_connection()
 
+    def get_connection(self) -> sqlite3.Connection:
+        return self.connection_manager.get_connection()
+
     def _execute_with_retry(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return self.connection_manager.execute_with_retry(func, *args, **kwargs)
 
