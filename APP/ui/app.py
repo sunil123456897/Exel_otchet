@@ -257,19 +257,27 @@ def main(page: ft.Page) -> None:
                     and state.universal_map_amount_a
                     and state.universal_map_amount_b
                 ):
+                    from core.services.pipelines import TableSourceSpec
+
+                    source_a = TableSourceSpec(
+                        file_path=state.universal_file_a,
+                        sheet_name=state.universal_sheet_a,
+                        name_col=state.universal_map_name_a,
+                        amt_col=state.universal_map_amount_a,
+                        id_col=state.universal_map_id_a,
+                        date_col=None,
+                    )
+                    source_b = TableSourceSpec(
+                        file_path=state.universal_file_b,
+                        sheet_name=state.universal_sheet_b,
+                        name_col=state.universal_map_name_b,
+                        amt_col=state.universal_map_amount_b,
+                        id_col=state.universal_map_id_b,
+                        date_col=None,
+                    )
                     bridge.run_universal_reconciliation_task(
-                        file_a=state.universal_file_a,
-                        sheet_a=state.universal_sheet_a,
-                        name_a=state.universal_map_name_a,
-                        amt_a=state.universal_map_amount_a,
-                        id_a=state.universal_map_id_a,
-                        date_a=None,
-                        file_b=state.universal_file_b,
-                        sheet_b=state.universal_sheet_b,
-                        name_b=state.universal_map_name_b,
-                        amt_b=state.universal_map_amount_b,
-                        id_b=state.universal_map_id_b,
-                        date_b=None,
+                        source_a=source_a,
+                        source_b=source_b,
                         tolerance=state.universal_tolerance,
                     )
 

@@ -1,8 +1,7 @@
 import logging
-from core.infra.utils import path_exists_with_timeout
 from pathlib import Path
-from typing import List, Dict, Any, Optional
-
+from typing import Any, Dict, Iterable, List, Optional
+from core.infra.utils import path_exists_with_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +93,6 @@ def _resolve_with_config_controller(path_str: str, config_controller: Any) -> Pa
     try:
         candidate = resolver(path_str)
     except (TypeError, OSError) as e:
-        # NOTE: ValueError is deliberately NOT caught here. resolve_path
-        # raises ValueError to signal a path-traversal rejection; catching
-        # it and falling back to the raw ``p_abs`` would silently re-open
-        # the very bypass resolve_path is meant to close. Let it propagate.
         logger.debug("resolve_path failed, using original path value: %s", e)
         return p_abs
 
@@ -175,3 +170,30 @@ def resolve_employee_path(
         return str(p_abs), _build_meta(str(p_abs), file_id, file_hash), False
 
     return path_str, None, False
+
+
+def find_suggested_reconciliation_files(
+    search_dirs: Iterable[Path],
+) -> tuple[Optional[Path], Optional[Path]]:
+    """Find the most recently generated Master and RSCH reports across search directories."""
+    master_candidate: Optional[Path] = None
+    rsch_candidate: Optional[Path] = None
+
+    for d in search_dirs:
+        if not path_exists_with_timeout(d):
+            continue
+        try:
+            for f in d.glob("*.xlsx"):
+                if f.name.startswith("~$"):
+                    continue
+                name_lower = f.name.lower()
+                if "master" in name_lower or "сводный" in name_lower:
+                    if not master_candidate or f.stat().st_mtime > master_candidate.stat().st_mtime:
+                        master_candidate = f
+                elif "рсч" in name_lower or "rsch" in name_lower:
+                    if not rsch_candidate or f.stat().st_mtime > rsch_candidate.stat().st_mtime:
+                        rsch_candidate = f
+        except Exception as e:
+            logger.debug("Error scanning directory %s: %s", d, e)
+
+    return master_candidate, rsch_candidate

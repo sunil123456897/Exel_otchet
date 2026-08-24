@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from core.infra.event_queue import PipelineProgressEvent, WorkerEventQueue
 from core.infra.universal_mapper import (
     UniversalComparisonResult,
     export_universal_reconciliation_to_excel,
@@ -47,11 +48,22 @@ class UniversalReconciliationResult:
 class UniversalMapperPipeline:
     """Service pipeline orchestrating universal multi-table reconciliation."""
 
+    def __init__(self, event_queue: Optional[WorkerEventQueue] = None) -> None:
+        self.event_queue = event_queue
+
+    def _publish_progress(self, pct: float, message: str) -> None:
+        if self.event_queue:
+            try:
+                self.event_queue.publish(PipelineProgressEvent(percentage=pct, message=message))
+            except Exception as e:
+                logger.debug("Failed to emit progress event: %s", e)
+
     def execute(self, request: UniversalReconciliationRequest) -> UniversalReconciliationResult:
         try:
             a = request.source_a
             b = request.source_b
 
+            self._publish_progress(0.15, f"Чтение таблицы А ({a.file_path.name})...")
             rows_a = read_table_as_universal_rows(
                 file_path=a.file_path,
                 sheet_name=a.sheet_name,
@@ -61,6 +73,7 @@ class UniversalMapperPipeline:
                 date_col=a.date_col,
             )
 
+            self._publish_progress(0.35, f"Чтение таблицы Б ({b.file_path.name})...")
             rows_b = read_table_as_universal_rows(
                 file_path=b.file_path,
                 sheet_name=b.sheet_name,
@@ -70,6 +83,7 @@ class UniversalMapperPipeline:
                 date_col=b.date_col,
             )
 
+            self._publish_progress(0.60, "Сопоставление строк и вычисление дельт...")
             summary = run_universal_reconciliation(
                 rows_a=rows_a,
                 rows_b=rows_b,
@@ -80,7 +94,14 @@ class UniversalMapperPipeline:
             )
 
             if request.output_path:
+                self._publish_progress(0.85, "Формирование итогового Excel-акта сверки...")
                 export_universal_reconciliation_to_excel(summary, request.output_path)
+
+            self._publish_progress(
+                1.0,
+                f"Сверка завершена: сопоставлено {summary.total_matched} из "
+                f"{summary.total_rows_a + summary.total_rows_b} ({summary.match_rate_percent}%)",
+            )
 
             return UniversalReconciliationResult(
                 success=True,

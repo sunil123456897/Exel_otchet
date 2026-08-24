@@ -450,26 +450,10 @@ class BackendBridge:
 
     def get_suggested_reconciliation_files(self) -> tuple[Optional[Path], Optional[Path]]:
         """Find the most recently generated Master and RSCH reports."""
-        master_candidate: Optional[Path] = None
-        rsch_candidate: Optional[Path] = None
+        from core.infra.path_resolver import find_suggested_reconciliation_files
 
         search_dirs = [self.app_root / "output", _REPO_ROOT / "output", self.app_root, _REPO_ROOT]
-
-        for d in search_dirs:
-            if not d.exists():
-                continue
-            for f in d.glob("*.xlsx"):
-                if f.name.startswith("~$"):
-                    continue
-                name_lower = f.name.lower()
-                if "master" in name_lower or "сводный" in name_lower:
-                    if not master_candidate or f.stat().st_mtime > master_candidate.stat().st_mtime:
-                        master_candidate = f
-                elif "рсч" in name_lower or "rsch" in name_lower:
-                    if not rsch_candidate or f.stat().st_mtime > rsch_candidate.stat().st_mtime:
-                        rsch_candidate = f
-
-        return master_candidate, rsch_candidate
+        return find_suggested_reconciliation_files(search_dirs)
 
     def inspect_universal_file(
         self, file_path: Path, sheet_name: Optional[str] = None
@@ -483,18 +467,8 @@ class BackendBridge:
 
     def run_universal_reconciliation_task(
         self,
-        file_a: Path,
-        sheet_a: Optional[str],
-        name_a: Optional[str],
-        amt_a: str,
-        id_a: Optional[str],
-        date_a: Optional[str],
-        file_b: Path,
-        sheet_b: Optional[str],
-        name_b: Optional[str],
-        amt_b: str,
-        id_b: Optional[str],
-        date_b: Optional[str],
+        source_a: Any,  # TableSourceSpec
+        source_b: Any,  # TableSourceSpec
         tolerance: str | float = "0.00",
         output_path: Optional[Path] = None,
     ) -> None:
@@ -509,7 +483,6 @@ class BackendBridge:
             try:
                 import datetime as _dt_u
                 from core.services.pipelines import (
-                    TableSourceSpec,
                     UniversalMapperPipeline,
                     UniversalReconciliationRequest,
                 )
@@ -519,30 +492,15 @@ class BackendBridge:
                     self.app_root / "output" / f"Универсальная_Сверка_{ts}.xlsx"
                 )
 
-                pipeline = UniversalMapperPipeline()
+                pipeline = UniversalMapperPipeline(event_queue=self.event_queue)
                 req = UniversalReconciliationRequest(
-                    source_a=TableSourceSpec(
-                        file_path=file_a,
-                        sheet_name=sheet_a,
-                        name_col=name_a,
-                        amt_col=amt_a,
-                        id_col=id_a,
-                        date_col=date_a,
-                    ),
-                    source_b=TableSourceSpec(
-                        file_path=file_b,
-                        sheet_name=sheet_b,
-                        name_col=name_b,
-                        amt_col=amt_b,
-                        id_col=id_b,
-                        date_col=date_b,
-                    ),
+                    source_a=source_a,
+                    source_b=source_b,
                     tolerance=tolerance,
                     output_path=out_p,
                     alias_repo=self.alias_repo,
                 )
 
-                self.state.update_status("Выполнение сопоставления таблиц...")
                 res = pipeline.execute(req)
 
                 if res.success and res.summary:

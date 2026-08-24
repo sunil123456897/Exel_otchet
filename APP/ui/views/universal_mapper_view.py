@@ -210,19 +210,28 @@ def build_universal_mapper_view(
 
         tol_val = str(tolerance_input.value or "0.00").strip()
 
+        from core.services.pipelines import TableSourceSpec
+
+        source_a = TableSourceSpec(
+            file_path=file_a_path[0],
+            sheet_name=sheet_a_dd.value,
+            name_col=col_name_a_dd.value or None,
+            amt_col=col_amt_a_dd.value or "",
+            id_col=col_id_a_dd.value or None,
+            date_col=col_date_a_dd.value or None,
+        )
+        source_b = TableSourceSpec(
+            file_path=file_b_path[0],
+            sheet_name=sheet_b_dd.value,
+            name_col=col_name_b_dd.value or None,
+            amt_col=col_amt_b_dd.value or "",
+            id_col=col_id_b_dd.value or None,
+            date_col=col_date_b_dd.value or None,
+        )
+
         bridge.run_universal_reconciliation_task(
-            file_a=file_a_path[0],
-            sheet_a=sheet_a_dd.value,
-            name_a=col_name_a_dd.value or None,
-            amt_a=col_amt_a_dd.value,
-            id_a=col_id_a_dd.value or None,
-            date_a=col_date_a_dd.value or None,
-            file_b=file_b_path[0],
-            sheet_b=sheet_b_dd.value,
-            name_b=col_name_b_dd.value or None,
-            amt_b=col_amt_b_dd.value,
-            id_b=col_id_b_dd.value or None,
-            date_b=col_date_b_dd.value or None,
+            source_a=source_a,
+            source_b=source_b,
             tolerance=tol_val,
         )
 
@@ -417,18 +426,29 @@ def build_universal_mapper_view(
                         ft.DataCell(badge),
                         ft.DataCell(ft.Text(name_a, size=12)),
                         ft.DataCell(
-                            ft.Text(amt_a, size=12, font_family="JetBrains Mono, Consolas")
+                            ft.Text(
+                                amt_a,
+                                size=12,
+                                font_family="JetBrains Mono, Consolas, monospace",
+                                text_align=ft.TextAlign.RIGHT,
+                            )
                         ),
                         ft.DataCell(ft.Text(name_b, size=12)),
                         ft.DataCell(
-                            ft.Text(amt_b, size=12, font_family="JetBrains Mono, Consolas")
+                            ft.Text(
+                                amt_b,
+                                size=12,
+                                font_family="JetBrains Mono, Consolas, monospace",
+                                text_align=ft.TextAlign.RIGHT,
+                            )
                         ),
                         ft.DataCell(
                             ft.Text(
                                 delta,
                                 size=12,
                                 weight=ft.FontWeight.BOLD,
-                                font_family="JetBrains Mono, Consolas",
+                                font_family="JetBrains Mono, Consolas, monospace",
+                                text_align=ft.TextAlign.RIGHT,
                             )
                         ),
                     ]
