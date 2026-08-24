@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import sys
 import threading
@@ -19,6 +18,13 @@ from core.bootstrap import Bootstrap
 from core.app_controller import AppController
 from core.infra.config_controller import ConfigController
 from core.infra.customer_alias_repo import CustomerAliasRepository
+from core.infra.event_queue import (
+    WorkerEventQueue,
+    PipelineProgressEvent,
+    LogMessageEvent,
+    StatusChangedEvent,
+    OperationCompletedEvent,
+)
 from core.infra.utils import open_path
 from ui.state import AppState
 
@@ -32,6 +38,8 @@ class BackendBridge:
         self.state = state
         self.app_root = _APP_DIR
         self.config_path = self.app_root / "config.yaml"
+        self.event_queue = WorkerEventQueue()
+        self.event_queue.subscribe(self._handle_worker_event)
 
         # Initialize Backend Core
         self.cfg_ctl: ConfigController
@@ -40,6 +48,31 @@ class BackendBridge:
         self.alias_repo: CustomerAliasRepository
 
         self._init_backend()
+
+    def _handle_worker_event(self, event: Any) -> None:
+        if isinstance(event, PipelineProgressEvent):
+            self.state.progress_value = event.percentage
+            if event.message:
+                self.state.status_message = event.message
+            if event.current_file:
+                self.state.current_file_info = event.current_file
+            self.state.notify()
+        elif isinstance(event, LogMessageEvent):
+            self.state.append_log(f"[{event.level}] {event.message}")
+        elif isinstance(event, StatusChangedEvent):
+            self.state.is_busy = event.is_busy
+            if event.operation_name:
+                self.state.current_operation_name = event.operation_name
+            if event.status_message:
+                self.state.status_message = event.status_message
+            self.state.notify()
+        elif isinstance(event, OperationCompletedEvent):
+            self.state.is_busy = False
+            self.state.progress_value = 0.0
+            self.state.status_message = event.message
+            if event.output_path:
+                self.state.last_output_path = event.output_path
+            self.state.notify()
 
     def _init_backend(self) -> None:
         """Bootstrap the core application dependencies."""
@@ -59,18 +92,33 @@ class BackendBridge:
             self.state.show_toast(f"Ошибка инициализации ядра: {e}", "error")
 
     def refresh_network_and_employees(self) -> None:
-        """Scan network drives and discover employee files."""
+        """Scan network drives, run pre-flight diagnostics, and discover employee files."""
 
         def _task() -> None:
             try:
-                # Check configured network drives (e.g. Q:, Z:)
                 drive_letters = self.cfg_ctl.config.get("network", {}).get(
                     "drive_letters", ["Q", "Z"]
                 )
+                from core.infra.preflight_diagnostics import PreFlightHealthChecker, HealthStatus
+
+                template_path = Path(
+                    self.cfg_ctl.config.get("paths", {}).get("master_file", "Master_Report.xlsx")
+                )
+                if not template_path.is_absolute():
+                    template_path = self.app_root.parent / template_path
+
+                checker = PreFlightHealthChecker(
+                    db_manager=self.db,
+                    template_path=template_path,
+                    network_drives=drive_letters,
+                    timeout_seconds=2.5,
+                )
+                report = checker.run_diagnostics()
+                self.state.preflight_report = report
+
                 drive_status = {}
-                for d in drive_letters:
-                    root = f"{d}:\\"
-                    drive_status[d] = os.path.exists(root)
+                for d, comp in report.network_drives.items():
+                    drive_status[d] = comp.status == HealthStatus.OK
                 self.state.network_drive_status = drive_status
 
                 # Load employee map from discovery service
@@ -78,7 +126,7 @@ class BackendBridge:
                 self.state.employees_map = emp_map
                 self.state.notify()
             except Exception as e:
-                logger.error("Error refreshing employees/drives: %s", e)
+                logger.error("Error refreshing employees/drives/diagnostics: %s", e)
 
         threading.Thread(target=_task, daemon=True).start()
 

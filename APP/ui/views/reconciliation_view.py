@@ -122,6 +122,10 @@ def build_reconciliation_view(
         out_path = Path("output") / f"Сверка_{state.target_date.strftime('%d.%m.%Y')}.xlsx"
         bridge.run_reconciliation(master_dict, rsch_path_val[0], out_path)
 
+    def _open_aliases() -> None:
+        state.active_nav_index = 5
+        state.notify()
+
     # Top KPI Metrics Strip
     master_ready = master_path_val[0].exists() if hasattr(master_path_val[0], "exists") else False
     rsch_ready = rsch_path_val[0].exists() if hasattr(rsch_path_val[0], "exists") else False
@@ -340,6 +344,12 @@ def build_reconciliation_view(
                                 ),
                                 ft.TextButton("Сегодня", on_click=lambda e: state.set_today()),
                                 ft.TextButton("Вчера", on_click=lambda e: state.set_yesterday()),
+                                ft.OutlinedButton(
+                                    content="Управление синонимами",
+                                    icon=ft.Icons.SYNC_ALT,
+                                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
+                                    on_click=lambda e: _open_aliases(),
+                                ),
                             ],
                             spacing=6,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,

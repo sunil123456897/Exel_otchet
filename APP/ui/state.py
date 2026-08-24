@@ -43,6 +43,7 @@ class AppState:
         self.employees_map: Dict[str, List[Dict[str, Any]]] = {}
         self.selected_employee_keys: set[str] = set()
         self.network_drive_status: Dict[str, bool] = {"Q": False, "Z": False}
+        self.preflight_report: Optional[Any] = None
         self.recent_logs: List[str] = []
         self.recent_outputs: List[Dict[str, Any]] = []
 
