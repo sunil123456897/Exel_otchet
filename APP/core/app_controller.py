@@ -43,6 +43,14 @@ from core.domain.interfaces import (
     IExporter,
 )
 
+from core.infra.event_queue import WorkerEventQueue
+from core.services.pipelines import (
+    ConsolidationPipeline,
+    RschIngestionPipeline,
+    ReconciliationPipeline,
+    SafeExportPipeline,
+)
+
 # Cancellation primitives live in a UI-free module (core.app.cancellation) so
 # this controller no longer imports core.ui, and the services can import them
 # without creating a services -> app_controller cycle. Re-exported under their
@@ -81,6 +89,21 @@ class AppController:
         self.logic_service = logic_service
         self.writer = writer
         self.alias_repo = alias_repo
+
+        self.event_queue = WorkerEventQueue()
+        self.consolidation_pipeline = ConsolidationPipeline(
+            logic_service=self.logic_service,
+            persistence=self.persistence,
+            event_queue=self.event_queue,
+        )
+        self.rsch_pipeline = RschIngestionPipeline(
+            event_queue=self.event_queue,
+        )
+        self.reconciliation_pipeline = ReconciliationPipeline(
+            alias_repo=self.alias_repo,
+            event_queue=self.event_queue,
+        )
+        self.export_pipeline = SafeExportPipeline()
 
         self.discovery = DiscoveryService(config_controller, ingestion, persistence=persistence)
         self._max_workers = resolve_max_workers(getattr(config_controller, "config", None))

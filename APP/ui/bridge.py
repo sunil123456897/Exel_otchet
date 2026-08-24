@@ -86,6 +86,14 @@ class BackendBridge:
             self.alias_repo = getattr(self.app_ctl, "alias_repo", None) or CustomerAliasRepository(
                 self.db
             )
+            if hasattr(self.app_ctl, "event_queue") and self.app_ctl.event_queue:
+                from core.infra.event_queue import PipelineProgressEvent
+
+                def _handle_event(ev: Any) -> None:
+                    if isinstance(ev, PipelineProgressEvent):
+                        self.state.update_progress(ev.percentage)
+
+                self.app_ctl.event_queue.subscribe(_handle_event)
             self.refresh_network_and_employees()
         except Exception as e:
             logger.critical("Failed to bootstrap backend: %s", e, exc_info=True)

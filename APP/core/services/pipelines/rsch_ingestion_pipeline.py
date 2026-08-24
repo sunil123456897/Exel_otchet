@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
@@ -18,6 +17,7 @@ from core.domain.amount_soft import to_decimal_soft
 from core.domain.utils_helpers import normalize_text
 from core.infra.db_connection import SQLiteConnectionManager
 from core.infra.event_queue import WorkerEventQueue, PipelineProgressEvent, LogMessageEvent
+from core.infra.staging_repo import StagingDataRepository
 
 logger = logging.getLogger("RschIngestionPipeline")
 
@@ -50,9 +50,17 @@ class RschIngestionPipeline:
         self,
         db_manager: Optional[SQLiteConnectionManager] = None,
         event_queue: Optional[WorkerEventQueue] = None,
+        staging_repo: Optional[StagingDataRepository] = None,
     ) -> None:
         self.db_manager = db_manager
         self.event_queue = event_queue
+        self.staging_repo: Optional[StagingDataRepository]
+        if staging_repo:
+            self.staging_repo = staging_repo
+        elif db_manager:
+            self.staging_repo = StagingDataRepository(db_manager)
+        else:
+            self.staging_repo = None
 
     def execute(self, config: RschIngestionConfig) -> RschIngestionResult:
         start_time = time.time()
@@ -253,58 +261,9 @@ class RschIngestionPipeline:
         }
 
     def _save_to_staging(self, rows: List[Dict[str, Any]]) -> None:
-        if not self.db_manager:
+        if not self.staging_repo:
             return
         try:
-            conn = self.db_manager.get_connection()
-            try:
-                with conn:
-                    # Ensure session
-                    conn.execute(
-                        "INSERT OR IGNORE INTO sessions (session_id, status) VALUES ('rsch_ingestion', 'in_progress')"
-                    )
-                    # File ID map
-                    file_id_map: Dict[str, int] = {}
-                    for r in rows:
-                        fn = r.get("file_name", "unknown")
-                        if fn not in file_id_map:
-                            cur = conn.execute(
-                                "INSERT INTO source_files (session_id, file_path, status) VALUES ('rsch_ingestion', ?, 'processed')",
-                                (fn,),
-                            )
-                            file_id_map[fn] = cur.lastrowid or 0
-
-                        f_id = file_id_map[fn]
-                        raw_json = json.dumps(
-                            {
-                                k: str(v) if isinstance(v, Decimal) else v
-                                for k, v in r.items()
-                                if k != "date_obj"
-                            },
-                            ensure_ascii=False,
-                        )
-                        conn.execute(
-                            """
-                            INSERT INTO staging_data (
-                                file_id, row_index, raw_content_json,
-                                date_val, amount, employee_name,
-                                source_type, status
-                            ) VALUES (
-                                ?, ?, ?,
-                                ?, ?, ?,
-                                'RSCH', 'raw'
-                            )
-                            """,
-                            (
-                                f_id,
-                                0,
-                                raw_json,
-                                r.get("date"),
-                                str(r.get("income") or r.get("total") or "0.00"),
-                                r.get("curator"),
-                            ),
-                        )
-            finally:
-                conn.close()
+            self.staging_repo.save_parsed_rsch_rows("rsch_ingestion", rows)
         except Exception as e:
             logger.error("Error saving RSCH rows to staging: %s", e, exc_info=True)

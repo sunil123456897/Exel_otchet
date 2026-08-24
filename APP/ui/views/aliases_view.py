@@ -189,7 +189,11 @@ def build_aliases_view(
             notes = item.get("notes", "") or "-"
             is_even = idx % 2 == 0
             row_bg = (
-                ft.Colors.with_opacity(0.03, ft.Colors.ON_SURFACE)
+                (
+                    AppTheme.DARK_SURFACE_VARIANT
+                    if state.dark_mode
+                    else AppTheme.LIGHT_SURFACE_VARIANT
+                )
                 if not is_even
                 else ft.Colors.TRANSPARENT
             )

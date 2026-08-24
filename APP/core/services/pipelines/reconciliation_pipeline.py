@@ -54,10 +54,6 @@ def _token_sort_ratio(text_a: str, text_b: str) -> float:
         return 0.0
     if tokens_a == tokens_b:
         return 100.0
-    # Fast substring containment bonus
-    if len(tokens_a) >= 4 and len(tokens_b) >= 4 and (tokens_a in tokens_b or tokens_b in tokens_a):
-        ratio = difflib.SequenceMatcher(None, tokens_a, tokens_b).ratio() * 100.0
-        return max(ratio, 88.0)
     return difflib.SequenceMatcher(None, tokens_a, tokens_b).ratio() * 100.0
 
 

@@ -184,6 +184,52 @@ class StagingDataRepository:
             return
         self.write_queue.put((file_id, rows))
 
+    def save_parsed_rsch_rows(self, session_id: str, rows: List[Dict[str, Any]]) -> None:
+        """Save normalized RSCH rows into staging_data and source_files under session_id."""
+        if not rows:
+            return
+        conn = self.connection_manager.get_connection()
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO sessions (session_id, status) VALUES (?, 'in_progress')",
+                    (session_id,),
+                )
+                file_id_map: Dict[str, int] = {}
+                for r in rows:
+                    fn = str(r.get("file_name", "unknown"))
+                    if fn not in file_id_map:
+                        cur = conn.execute(
+                            "INSERT INTO source_files (session_id, file_path, status) VALUES (?, ?, 'processed')",
+                            (session_id, fn),
+                        )
+                        file_id_map[fn] = cur.lastrowid or 0
+
+                    f_id = file_id_map[fn]
+                    raw_json = json.dumps(
+                        {
+                            k: str(v) if isinstance(v, decimal.Decimal) else v
+                            for k, v in r.items()
+                            if k != "date_obj"
+                        },
+                        ensure_ascii=False,
+                    )
+                    conn.execute(
+                        "INSERT INTO staging_data (file_id, row_index, raw_content_json, date_val, amount, employee_name, source_type) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            f_id,
+                            r.get("row_idx", 0),
+                            raw_json,
+                            r.get("date_str", ""),
+                            str(r.get("total", "0.00")),
+                            r.get("curator", "RSCH"),
+                            "RSCH",
+                        ),
+                    )
+        finally:
+            conn.close()
+
     def get_consolidated_data(self, session_id: str) -> List[Dict[str, Any]]:
         sql = """
             SELECT staging_data.raw_content_json, staging_data.employee_name, 
