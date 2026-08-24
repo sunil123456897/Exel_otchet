@@ -71,7 +71,7 @@ def main(page: ft.Page) -> None:
             "warning": AppTheme.WARNING,
         }.get(level, AppTheme.PRIMARY)
         snack = ft.SnackBar(
-            content=ft.Text(message, color="#ffffff", weight=ft.FontWeight.W_500),
+            content=ft.Text(message, color=ft.Colors.WHITE, weight=ft.FontWeight.W_500),
             bgcolor=bg,
             open=True,
         )
@@ -147,7 +147,7 @@ def main(page: ft.Page) -> None:
             actions=[
                 ft.Button(
                     content="Понятно",
-                    style=ft.ButtonStyle(color="#ffffff", bgcolor=AppTheme.PRIMARY),
+                    style=ft.ButtonStyle(color=ft.Colors.WHITE, bgcolor=AppTheme.PRIMARY),
                     on_click=_close_dialog,
                 )
             ],

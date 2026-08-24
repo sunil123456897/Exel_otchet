@@ -111,73 +111,59 @@ def build_universal_mapper_view(
         if auto_map.get("date_col") and auto_map["date_col"] in headers:
             col_date_dd.value = auto_map["date_col"]
 
-    async def _pick_file_a_async() -> None:
+    async def _pick_table_file_async(is_file_a: bool) -> None:
+        slot_label = "А" if is_file_a else "Б"
+        picker = picker_a if is_file_a else picker_b
+        path_ref = file_a_path if is_file_a else file_b_path
+        path_text = path_a_text if is_file_a else path_b_text
+        sheet_dd = sheet_a_dd if is_file_a else sheet_b_dd
+        sheets_list = sheets_a if is_file_a else sheets_b
+        headers_list = headers_a if is_file_a else headers_b
+        name_dd = col_name_a_dd if is_file_a else col_name_b_dd
+        amt_dd = col_amt_a_dd if is_file_a else col_amt_b_dd
+        id_dd = col_id_a_dd if is_file_a else col_id_b_dd
+        date_dd = col_date_a_dd if is_file_a else col_date_b_dd
+
         try:
-            files = await picker_a.pick_files(
-                dialog_title="Выберите исходную таблицу (Файл А)",
+            files = await picker.pick_files(
+                dialog_title=f"Выберите таблицу (Файл {slot_label})",
                 allow_multiple=False,
                 allowed_extensions=["xlsx", "xlsb", "xlsm", "csv"],
             )
             if files and len(files) > 0 and files[0].path:
                 p = Path(files[0].path)
-                file_a_path[0] = p
-                state.universal_file_a = p
-                path_a_text.value = p.name
-                path_a_text.color = AppTheme.PRIMARY
+                path_ref[0] = p
+                if is_file_a:
+                    state.universal_file_a = p
+                    path_text.color = AppTheme.PRIMARY
+                else:
+                    state.universal_file_b = p
+                    path_text.color = AppTheme.SUCCESS
+                path_text.value = p.name
 
                 s_names, hdrs, auto_m = bridge.inspect_universal_file(p)
-                sheets_a.clear()
-                sheets_a.extend(s_names)
-                headers_a.clear()
-                headers_a.extend(hdrs)
-                sheet_a_dd.options = [ft.dropdown.Option(s) for s in s_names]
-                sheet_a_dd.value = s_names[0] if s_names else "Лист 1"
+                sheets_list.clear()
+                sheets_list.extend(s_names)
+                headers_list.clear()
+                headers_list.extend(hdrs)
+                sheet_dd.options = [ft.dropdown.Option(s) for s in s_names]
+                sheet_dd.value = s_names[0] if s_names else "Лист 1"
 
-                _populate_dropdowns(
-                    hdrs, col_name_a_dd, col_amt_a_dd, col_id_a_dd, col_date_a_dd, auto_m
-                )
+                _populate_dropdowns(hdrs, name_dd, amt_dd, id_dd, date_dd, auto_m)
                 page.update()
-                state.show_toast(f"Файл А загружен: {p.name} ({len(hdrs)} колонок)", "info")
-        except Exception as ex:
-            state.show_toast(f"Ошибка чтения Файла А: {ex}", "error")
-
-    async def _pick_file_b_async() -> None:
-        try:
-            files = await picker_b.pick_files(
-                dialog_title="Выберите контрольную таблицу (Файл Б)",
-                allow_multiple=False,
-                allowed_extensions=["xlsx", "xlsb", "xlsm", "csv"],
-            )
-            if files and len(files) > 0 and files[0].path:
-                p = Path(files[0].path)
-                file_b_path[0] = p
-                state.universal_file_b = p
-                path_b_text.value = p.name
-                path_b_text.color = AppTheme.SUCCESS
-
-                s_names, hdrs, auto_m = bridge.inspect_universal_file(p)
-                sheets_b.clear()
-                sheets_b.extend(s_names)
-                headers_b.clear()
-                headers_b.extend(hdrs)
-                sheet_b_dd.options = [ft.dropdown.Option(s) for s in s_names]
-                sheet_b_dd.value = s_names[0] if s_names else "Лист 1"
-
-                _populate_dropdowns(
-                    hdrs, col_name_b_dd, col_amt_b_dd, col_id_b_dd, col_date_b_dd, auto_m
+                state.show_toast(
+                    f"Файл {slot_label} загружен: {p.name} ({len(hdrs)} колонок)", "info"
                 )
-                page.update()
-                state.show_toast(f"Файл Б загружен: {p.name} ({len(hdrs)} колонок)", "info")
         except Exception as ex:
-            state.show_toast(f"Ошибка чтения Файла Б: {ex}", "error")
+            state.show_toast(f"Ошибка чтения Файла {slot_label}: {ex}", "error")
 
     def _on_pick_a() -> None:
         if hasattr(page, "run_task"):
-            page.run_task(_pick_file_a_async)
+            page.run_task(_pick_table_file_async, True)
 
     def _on_pick_b() -> None:
         if hasattr(page, "run_task"):
-            page.run_task(_pick_file_b_async)
+            page.run_task(_pick_table_file_async, False)
 
     def _apply_preset(preset_name: str) -> None:
         state.show_toast(f"Применен пресет: {preset_name}", "info")
@@ -372,7 +358,7 @@ def build_universal_mapper_view(
             tight=True,
         ),
         style=ft.ButtonStyle(
-            color="#ffffff",
+            color=ft.Colors.WHITE,
             bgcolor=AppTheme.PRIMARY,
             padding=ft.Padding.symmetric(horizontal=20, vertical=12),
             shape=ft.RoundedRectangleBorder(radius=6),

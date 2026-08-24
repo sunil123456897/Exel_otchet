@@ -73,7 +73,7 @@ def build_aliases_view(
         content="Добавить синоним",
         icon=ft.Icons.ADD,
         style=ft.ButtonStyle(
-            color="#ffffff",
+            color=ft.Colors.WHITE,
             bgcolor=AppTheme.PRIMARY,
             padding=ft.Padding.symmetric(horizontal=16, vertical=10),
             shape=ft.RoundedRectangleBorder(radius=6),
@@ -169,7 +169,7 @@ def build_aliases_view(
                 ft.Button(
                     content="Сохранить",
                     style=ft.ButtonStyle(
-                        color="#ffffff",
+                        color=ft.Colors.WHITE,
                         bgcolor=AppTheme.PRIMARY,
                     ),
                     on_click=_save_edit,

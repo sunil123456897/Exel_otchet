@@ -15,10 +15,9 @@ def build_settings_view(
 ) -> ft.Control:
     """Build settings and configuration panel with structured cards."""
 
-    cfg = bridge.cfg_ctl.config if hasattr(bridge, "cfg_ctl") else {}
-    paths_cfg = cfg.get("paths", {})
-    network_cfg = cfg.get("network", {})
-    backup_cfg = cfg.get("backup", {})
+    paths_cfg = bridge.get_paths_config()
+    network_cfg = bridge.get_network_config()
+    backup_cfg = bridge.get_backup_config()
 
     master_path_field = ft.TextField(
         label="Имя / Путь к итоговому Master_Report.xlsx",
@@ -54,16 +53,17 @@ def build_settings_view(
 
     def _save_settings() -> None:
         try:
-            cfg.setdefault("paths", {})["master_file"] = master_path_field.value.strip()
-            cfg.setdefault("paths", {})["output_dir"] = output_dir_field.value.strip()
-            cfg.setdefault("backup", {})["excel_keep"] = int(backup_keep_field.value.strip() or 10)
-
             drives = [d.strip().upper() for d in drives_field.value.split(",") if d.strip()]
-            cfg.setdefault("network", {})["drive_letters"] = drives
-
-            bridge.cfg_ctl.save_config(cfg)
-            state.show_toast("Настройки успешно сохранены в config.yaml", "success")
-            bridge.refresh_network_and_employees()
+            ok = bridge.save_app_settings(
+                master_file=master_path_field.value.strip(),
+                output_dir=output_dir_field.value.strip(),
+                backup_keep=int(backup_keep_field.value.strip() or 10),
+                drive_letters=drives,
+            )
+            if ok:
+                state.show_toast("Настройки успешно сохранены в config.yaml", "success")
+            else:
+                state.show_toast("Ошибка сохранения настроек", "error")
         except Exception as err:
             state.show_toast(f"Ошибка сохранения настроек: {err}", "error")
 
@@ -90,7 +90,7 @@ def build_settings_view(
                             content="Сохранить настройки",
                             icon=ft.Icons.SAVE,
                             style=ft.ButtonStyle(
-                                color="#ffffff",
+                                color=ft.Colors.WHITE,
                                 bgcolor=AppTheme.PRIMARY,
                                 padding=ft.Padding.symmetric(horizontal=20, vertical=12),
                                 shape=ft.RoundedRectangleBorder(radius=6),

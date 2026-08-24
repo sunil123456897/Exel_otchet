@@ -111,7 +111,7 @@ def build_diagnostics_view(
                             content="Оптимизировать базу (VACUUM + Purge)",
                             icon=ft.Icons.CLEANING_SERVICES,
                             style=ft.ButtonStyle(
-                                color="#ffffff",
+                                color=ft.Colors.WHITE,
                                 bgcolor=AppTheme.PRIMARY,
                                 padding=ft.Padding.symmetric(horizontal=16, vertical=10),
                                 shape=ft.RoundedRectangleBorder(radius=6),

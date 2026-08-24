@@ -60,6 +60,40 @@ def build_status_bar(
             ]
         )
 
+    # Database health status badge
+    db_healthy = True
+    db_msg = "SQLite WAL: готов к работе"
+    if state.preflight_report and hasattr(state.preflight_report, "database"):
+        db_h = state.preflight_report.database
+        db_healthy = (
+            db_h.status.value if hasattr(db_h.status, "value") else str(db_h.status)
+        ) == "OK"
+        db_msg = f"SQLite: {db_h.message}"
+
+    db_badge = ft.Container(
+        content=ft.Row(
+            controls=[
+                ft.Icon(
+                    ft.Icons.STORAGE,
+                    size=12,
+                    color=AppTheme.SUCCESS if db_healthy else AppTheme.ERROR,
+                ),
+                ft.Text(
+                    "SQLite WAL" if db_healthy else "SQLite Ошибка",
+                    size=10,
+                    weight=ft.FontWeight.BOLD,
+                    color=AppTheme.SUCCESS if db_healthy else AppTheme.ERROR,
+                ),
+            ],
+            spacing=3,
+        ),
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        border_radius=4,
+        bgcolor=ft.Colors.with_opacity(0.08, AppTheme.SUCCESS if db_healthy else AppTheme.ERROR),
+        tooltip=db_msg,
+    )
+    left_controls.insert(0, db_badge)
+
     right_controls: list[ft.Control] = []
 
     # Cancel button when running
@@ -101,7 +135,7 @@ def build_status_bar(
                     content="Открыть файл в Excel",
                     icon=ft.Icons.LAUNCH,
                     style=ft.ButtonStyle(
-                        color="#ffffff",
+                        color=ft.Colors.WHITE,
                         bgcolor=AppTheme.SUCCESS,
                         padding=ft.Padding.symmetric(horizontal=14, vertical=8),
                         shape=ft.RoundedRectangleBorder(radius=6),

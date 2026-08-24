@@ -339,7 +339,58 @@ class BackendBridge:
             return False
 
     # ──────────────────────────────────────────────────────────
-    # 5. Employees Management (YAML)
+    # 5. Configuration Management (Encapsulated)
+    # ──────────────────────────────────────────────────────────
+
+    def get_paths_config(self) -> Dict[str, Any]:
+        """Retrieve paths section from configuration."""
+        if hasattr(self, "cfg_ctl") and self.cfg_ctl and hasattr(self.cfg_ctl, "config"):
+            return dict(self.cfg_ctl.config.get("paths", {}))
+        return {}
+
+    def get_network_config(self) -> Dict[str, Any]:
+        """Retrieve network section from configuration."""
+        if hasattr(self, "cfg_ctl") and self.cfg_ctl and hasattr(self.cfg_ctl, "config"):
+            return dict(self.cfg_ctl.config.get("network", {}))
+        return {}
+
+    def get_backup_config(self) -> Dict[str, Any]:
+        """Retrieve backup section from configuration."""
+        if hasattr(self, "cfg_ctl") and self.cfg_ctl and hasattr(self.cfg_ctl, "config"):
+            return dict(self.cfg_ctl.config.get("backup", {}))
+        return {}
+
+    def save_app_settings(
+        self,
+        master_file: Optional[str] = None,
+        output_dir: Optional[str] = None,
+        backup_keep: Optional[int] = None,
+        drive_letters: Optional[List[str]] = None,
+    ) -> bool:
+        """Atomically update application configuration settings."""
+        try:
+            if not hasattr(self, "cfg_ctl") or not self.cfg_ctl:
+                return False
+            cfg = dict(self.cfg_ctl.config) if hasattr(self.cfg_ctl, "config") else {}
+            if master_file is not None:
+                cfg.setdefault("paths", {})["master_file"] = master_file.strip()
+            if output_dir is not None:
+                cfg.setdefault("paths", {})["output_dir"] = output_dir.strip()
+            if backup_keep is not None:
+                cfg.setdefault("backup", {})["excel_keep"] = int(backup_keep)
+            if drive_letters is not None:
+                cfg.setdefault("network", {})["drive_letters"] = [
+                    d.strip().upper() for d in drive_letters if d.strip()
+                ]
+            self.cfg_ctl.save_config(cfg)
+            self.refresh_network_and_employees()
+            return True
+        except Exception as e:
+            logger.error("Error saving app settings: %s", e)
+            return False
+
+    # ──────────────────────────────────────────────────────────
+    # 6. Employees Management (YAML)
     # ──────────────────────────────────────────────────────────
 
     def add_employee_with_file(self, emp_name: str, file_path: str = "") -> bool:

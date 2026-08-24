@@ -18,8 +18,7 @@ def build_reconciliation_view(
 ) -> ft.Control:
     """Build the modern reconciliation and discrepancy analysis view."""
 
-    cfg = bridge.cfg_ctl.config if hasattr(bridge, "cfg_ctl") else {}
-    paths_cfg = cfg.get("paths", {})
+    paths_cfg = bridge.get_paths_config()
 
     sugg_master, sugg_rsch = bridge.get_suggested_reconciliation_files()
 
@@ -363,7 +362,7 @@ def build_reconciliation_view(
                                 tight=True,
                             ),
                             style=ft.ButtonStyle(
-                                color="#ffffff",
+                                color=ft.Colors.WHITE,
                                 bgcolor=AppTheme.PRIMARY,
                                 padding=ft.Padding.symmetric(horizontal=18, vertical=12),
                                 shape=ft.RoundedRectangleBorder(radius=6),
@@ -448,12 +447,80 @@ def build_reconciliation_view(
     # Results table card if results are available
     results_controls: list[ft.Control] = []
     if state.reconciliation_results:
+        exact_cnt = sum(
+            1 for r in state.reconciliation_results if str(r.get("status", "")).upper() == "EXACT"
+        )
+        alias_cnt = sum(
+            1 for r in state.reconciliation_results if str(r.get("status", "")).upper() == "ALIAS"
+        )
+        fuzzy_cnt = sum(
+            1 for r in state.reconciliation_results if str(r.get("status", "")).upper() == "FUZZY"
+        )
+        unmapped_cnt = sum(
+            1
+            for r in state.reconciliation_results
+            if str(r.get("status", "")).upper() in ("UNMAPPED", "ERROR", "MISMATCH")
+        )
+
+        audit_kpi_strip = ft.Row(
+            controls=[
+                stat_card(
+                    "Точные совпадения",
+                    str(exact_cnt),
+                    "100% совпадение имени",
+                    cast(str, ft.Icons.CHECK_CIRCLE),
+                    color=AppTheme.SUCCESS,
+                    width=165,
+                ),
+                stat_card(
+                    "По синонимам",
+                    str(alias_cnt),
+                    "Через справочник алиасов",
+                    cast(str, ft.Icons.LINK),
+                    color=AppTheme.PRIMARY,
+                    width=165,
+                ),
+                stat_card(
+                    "Нечеткие (Fuzzy)",
+                    str(fuzzy_cnt),
+                    "Совпадение ≥ 85%",
+                    cast(str, ft.Icons.HELP_OUTLINE),
+                    color=AppTheme.WARNING,
+                    width=165,
+                ),
+                stat_card(
+                    "Не сопоставлено",
+                    str(unmapped_cnt),
+                    "Требуют алиаса",
+                    cast(str, ft.Icons.WARNING_AMBER),
+                    color=AppTheme.ERROR,
+                    width=165,
+                ),
+            ],
+            spacing=10,
+            wrap=True,
+        )
+        results_controls.append(audit_kpi_strip)
+
         results_rows: list[ft.DataRow] = []
         for idx, r in enumerate(state.reconciliation_results):
             cust = str(r.get("customer", ""))
             status_str = str(r.get("status", "UNMAPPED"))
             amt_str = str(r.get("amount", "0.00"))
-            is_unmapped = status_str.upper() in ("UNMAPPED", "ERROR", "MISMATCH")
+
+            status_upper = status_str.upper()
+            if status_upper in ("UNMAPPED", "ERROR", "MISMATCH"):
+                badge_type = "error"
+                is_unmapped = True
+            elif status_upper == "FUZZY":
+                badge_type = "warning"
+                is_unmapped = False
+            elif status_upper == "ALIAS":
+                badge_type = "info"
+                is_unmapped = False
+            else:
+                badge_type = "success"
+                is_unmapped = False
 
             is_even = idx % 2 == 0
             row_bg = (
@@ -491,7 +558,7 @@ def build_reconciliation_view(
                         ft.DataCell(
                             status_badge(
                                 status_str,
-                                "error" if is_unmapped else "success",
+                                badge_type,
                                 dark_mode=state.dark_mode,
                             )
                         ),

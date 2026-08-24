@@ -160,7 +160,7 @@ def build_consolidation_view(
             tight=True,
         ),
         style=ft.ButtonStyle(
-            color="#ffffff",
+            color=ft.Colors.WHITE,
             bgcolor=AppTheme.PRIMARY,
             padding=ft.Padding.symmetric(horizontal=16, vertical=12),
             shape=ft.RoundedRectangleBorder(radius=6),

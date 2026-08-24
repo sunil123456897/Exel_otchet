@@ -105,7 +105,7 @@ def build_header(
                     controls=[
                         ft.Container(
                             content=ft.Icon(
-                                ft.Icons.ACCOUNT_BALANCE_WALLET, size=18, color="#ffffff"
+                                ft.Icons.ACCOUNT_BALANCE_WALLET, size=18, color=ft.Colors.WHITE
                             ),
                             padding=ft.Padding.all(6),
                             border_radius=6,
