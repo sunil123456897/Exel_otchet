@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as _dt
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, card_container, hotkey_badge, stat_card, status_badge
@@ -450,11 +450,73 @@ def build_reconciliation_view(
         icon=cast(str, ft.Icons.LIGHTBULB_OUTLINE),
     )
 
+    def _create_alias_for_item(cust_name: str) -> None:
+        state.pending_alias_rsch = cust_name
+        state.active_nav_index = 5
+        state.notify()
+
+    # Results table card if results are available
+    results_controls: list[ft.Control] = []
+    if state.reconciliation_results:
+        results_rows: list[ft.DataRow] = []
+        for r in state.reconciliation_results:
+            cust = str(r.get("customer", ""))
+            status_str = str(r.get("status", "UNMAPPED"))
+            amt_str = str(r.get("amount", "0.00"))
+            is_unmapped = status_str.upper() in ("UNMAPPED", "ERROR", "MISMATCH")
+
+            action_btn = (
+                ft.TextButton(
+                    "+ Создать синоним",
+                    icon=ft.Icons.ADD_LINK,
+                    on_click=lambda e, c=cust: _create_alias_for_item(c),
+                )
+                if is_unmapped
+                else ft.Text("-", color=AppTheme.TEXT_MUTED)
+            )
+
+            results_rows.append(
+                ft.DataRow(
+                    cells=[
+                        ft.DataCell(ft.Text(cust, weight=ft.FontWeight.W_500)),
+                        ft.DataCell(ft.Text(amt_str, font_family="monospace")),
+                        ft.DataCell(
+                            status_badge(
+                                status_str,
+                                "error" if is_unmapped else "success",
+                                dark_mode=state.dark_mode,
+                            )
+                        ),
+                        ft.DataCell(action_btn),
+                    ]
+                )
+            )
+
+        results_card = card_container(
+            content=ft.DataTable(
+                columns=[
+                    ft.DataColumn(
+                        label=cast(Any, ft.Text("Контрагент", weight=ft.FontWeight.BOLD))
+                    ),
+                    ft.DataColumn(label=cast(Any, ft.Text("Сумма", weight=ft.FontWeight.BOLD))),
+                    ft.DataColumn(label=cast(Any, ft.Text("Статус", weight=ft.FontWeight.BOLD))),
+                    ft.DataColumn(label=cast(Any, ft.Text("Действие", weight=ft.FontWeight.BOLD))),
+                ],
+                rows=results_rows,
+                heading_row_height=36,
+                data_row_min_height=36,
+            ),
+            title=f"Результаты сверки ({len(state.reconciliation_results)} записей)",
+            icon=cast(str, ft.Icons.CHECKLIST),
+        )
+        results_controls.append(results_card)
+
     return ft.Column(
         controls=[
             kpi_strip,
             setup_card,
             ref_card,
+            *results_controls,
         ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,

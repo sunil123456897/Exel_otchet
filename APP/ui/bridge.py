@@ -290,6 +290,37 @@ class BackendBridge:
             self.state.show_toast(f"Ошибка сохранения алиаса: {e}", "error")
             return False
 
+    def update_alias(
+        self,
+        alias_id: int,
+        master_name: str,
+        rsch_name: str,
+        notes: str = "",
+    ) -> bool:
+        try:
+            self.alias_repo.update_alias(alias_id, master_name, rsch_name, notes)
+            self.state.show_toast("Алиас обновлен", "success")
+            return True
+        except Exception as e:
+            self.state.show_toast(f"Ошибка обновления алиаса: {e}", "error")
+            return False
+
+    def search_aliases(self, query: str = "", limit: int = 100) -> List[Dict[str, Any]]:
+        try:
+            aliases = self.alias_repo.search_aliases(query=query, limit=limit)
+            return [
+                {
+                    "id": a.id,
+                    "master_customer": a.master_customer,
+                    "rsch_customer": a.rsch_customer,
+                    "notes": a.notes,
+                }
+                for a in aliases
+            ]
+        except Exception as e:
+            logger.error("Error searching aliases: %s", e)
+            return []
+
     def delete_alias(self, alias_id: int) -> bool:
         try:
             self.alias_repo.delete_alias(alias_id)

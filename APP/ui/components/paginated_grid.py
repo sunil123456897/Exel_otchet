@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List
 import flet as ft
-
+from ui.theme import AppTheme
 
 
 @dataclass
@@ -81,7 +81,7 @@ def build_paginated_grid_controls(
                 ft.Text(
                     f"Записи {state.offset + 1}–{min(state.total_items, state.offset + state.page_size)} из {state.total_items}",
                     size=12,
-                    color=ft.Colors.GREY_500,
+                    color=AppTheme.TEXT_MUTED,
                 ),
                 ft.Row(
                     controls=[
@@ -126,6 +126,6 @@ def build_paginated_grid_controls(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-        border=ft.Border(top=ft.BorderSide(1, ft.Colors.with_opacity(0.08, ft.Colors.OUTLINE))),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        border=ft.Border(top=ft.BorderSide(1, ft.Colors.with_opacity(0.08, AppTheme.BORDER))),
     )

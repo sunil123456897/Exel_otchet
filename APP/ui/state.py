@@ -50,6 +50,8 @@ class AppState:
         # RSCH & Reconciliation
         self.rsch_sources: List[Path] = []
         self.reconciliation_results: List[Dict[str, Any]] = []
+        self.pending_alias_master: str = ""
+        self.pending_alias_rsch: str = ""
 
         # Universal Mapper & Reconciler
         self.universal_file_a: Optional[Path] = None

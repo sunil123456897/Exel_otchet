@@ -47,18 +47,18 @@ class ReconciliationResult:
     audit_entries: List[Dict[str, Any]] = field(default_factory=list)
 
 
-def _token_sort_ratio(s1: str, s2: str) -> float:
-    t1 = " ".join(sorted(normalize_text(s1).split()))
-    t2 = " ".join(sorted(normalize_text(s2).split()))
-    if not t1 or not t2:
+def _token_sort_ratio(text_a: str, text_b: str) -> float:
+    tokens_a = " ".join(sorted(normalize_text(text_a).split()))
+    tokens_b = " ".join(sorted(normalize_text(text_b).split()))
+    if not tokens_a or not tokens_b:
         return 0.0
-    if t1 == t2:
+    if tokens_a == tokens_b:
         return 100.0
     # Fast substring containment bonus
-    if len(t1) >= 4 and len(t2) >= 4 and (t1 in t2 or t2 in t1):
-        ratio = difflib.SequenceMatcher(None, t1, t2).ratio() * 100.0
+    if len(tokens_a) >= 4 and len(tokens_b) >= 4 and (tokens_a in tokens_b or tokens_b in tokens_a):
+        ratio = difflib.SequenceMatcher(None, tokens_a, tokens_b).ratio() * 100.0
         return max(ratio, 88.0)
-    return difflib.SequenceMatcher(None, t1, t2).ratio() * 100.0
+    return difflib.SequenceMatcher(None, tokens_a, tokens_b).ratio() * 100.0
 
 
 class ReconciliationPipeline:

@@ -65,6 +65,10 @@ class AppTheme:
     DARK_BORDER = "#1f2937"  # Gray 800 hairline borders
     DARK_HOVER = "#1f293d"
 
+    # Universal aliases
+    TEXT_MUTED = "#64748b"  # Slate 500
+    BORDER = "#e2e8f0"  # Slate 200
+
     @classmethod
     def apply_to_page(cls, page: ft.Page, dark_mode: bool = False) -> None:
         """Apply the Swiss Financial Terminal theme to the Flet Page."""

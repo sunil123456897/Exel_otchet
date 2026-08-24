@@ -8,7 +8,7 @@
 
 import logging
 import threading
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 from core.infra.db_connection import SQLiteConnectionManager
 
@@ -107,6 +107,46 @@ class CustomerAliasRepository:
                 "SELECT id, master_customer, rsch_customer, notes, created_at, updated_at "
                 "FROM customer_aliases ORDER BY master_customer COLLATE NOCASE"
             ).fetchall()
+        finally:
+            conn.close()
+        return [
+            CustomerAlias(
+                id=row["id"],
+                master_customer=row["master_customer"],
+                rsch_customer=row["rsch_customer"],
+                notes=row["notes"] or "",
+                created_at=row["created_at"],
+                updated_at=row["updated_at"],
+            )
+            for row in rows
+        ]
+
+    def search_aliases(
+        self,
+        query: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[CustomerAlias]:
+        """Search aliases directly via SQLite LIKE query."""
+        conn = self._conn_mgr.get_connection()
+        try:
+            if query.strip():
+                q = f"%{query.strip()}%"
+                sql = (
+                    "SELECT id, master_customer, rsch_customer, notes, created_at, updated_at "
+                    "FROM customer_aliases "
+                    "WHERE master_customer LIKE ? OR rsch_customer LIKE ? OR notes LIKE ? "
+                    "ORDER BY master_customer COLLATE NOCASE LIMIT ? OFFSET ?"
+                )
+                params: tuple[Any, ...] = (q, q, q, limit, offset)
+            else:
+                sql = (
+                    "SELECT id, master_customer, rsch_customer, notes, created_at, updated_at "
+                    "FROM customer_aliases "
+                    "ORDER BY master_customer COLLATE NOCASE LIMIT ? OFFSET ?"
+                )
+                params = (limit, offset)
+            rows = conn.execute(sql, params).fetchall()
         finally:
             conn.close()
         return [

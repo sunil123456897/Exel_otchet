@@ -220,6 +220,73 @@ class StagingDataRepository:
             conn.close()
         return results
 
+    def fetch_paginated_staging(
+        self,
+        session_id: str,
+        limit: int = 50,
+        offset: int = 0,
+        search_query: str = "",
+        status_filter: str = "",
+    ) -> tuple[List[Dict[str, Any]], int]:
+        """Fetch a paginated chunk of staging data with total count via SQL LIMIT / OFFSET."""
+        conn = self.connection_manager.get_connection()
+        try:
+            where_clauses = ["source_files.session_id = ?"]
+            params: List[Any] = [session_id]
+
+            if search_query:
+                q = f"%{search_query.strip()}%"
+                where_clauses.append(
+                    "(staging_data.raw_content_json LIKE ? OR staging_data.employee_name LIKE ?)"
+                )
+                params.extend([q, q])
+
+            if status_filter and status_filter.lower() != "all":
+                where_clauses.append("staging_data.source_type = ?")
+                params.append(status_filter)
+
+            where_sql = " AND ".join(where_clauses)
+
+            # Count total matching rows
+            count_sql = f"""
+                SELECT COUNT(*) FROM staging_data 
+                JOIN source_files ON staging_data.file_id = source_files.id 
+                WHERE {where_sql}
+            """
+            cur = conn.execute(count_sql, params)
+            row = cur.fetchone()
+            total_count = row[0] if row else 0
+
+            # Fetch page
+            fetch_sql = f"""
+                SELECT staging_data.raw_content_json, staging_data.employee_name, 
+                       staging_data.date_val, staging_data.row_index, source_files.file_path 
+                FROM staging_data 
+                JOIN source_files ON staging_data.file_id = source_files.id 
+                WHERE {where_sql}
+                ORDER BY staging_data.id ASC
+                LIMIT ? OFFSET ?
+            """
+            page_params = params + [limit, offset]
+            results: List[Dict[str, Any]] = []
+            for r in conn.execute(fetch_sql, page_params):
+                try:
+                    d = json.loads(r["raw_content_json"])
+                except Exception:
+                    continue
+                d.update(
+                    {
+                        "employee_name": r["employee_name"],
+                        "date": r["date_val"],
+                        "_source_info": f"{Path(r['file_path']).name} : Строка {r['row_index']}",
+                    }
+                )
+                results.append(d)
+
+            return results, total_count
+        finally:
+            conn.close()
+
     def close(self) -> None:
         self.writer_thread.stop()
         self.writer_thread.join(timeout=5.0)

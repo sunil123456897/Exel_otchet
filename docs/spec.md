@@ -1,65 +1,56 @@
-# Specification: Master-Report Modern Ideal
+# Specification: Master-Report Modern Ideal Architecture & Hardening
 
 ## Problem Statement
 
-The financial and accounting operations team processes large volumes of bank statement extracts (РСЧ), curator portfolios, and employee allocations to generate the consolidated Master-Report workbook. The legacy system suffered from UI freezing during heavy processing, monolithic controller coupling, vulnerability to Windows file lock collisions when target Excel files were open, lack of strict guarantees against silent data omission for ambiguous entities, and performance degradation when browsing thousands of ledger rows.
+The consolidation and reconciliation workflow requires strict adherence to Clean Architecture boundaries, zero silent data loss, resilient file I/O, server-side SQL pagination, and interactive discrepancy resolution. Recent code review identified layering leaks in service pipelines, incomplete domain pipeline integration in `AppController`, in-memory pagination bottlenecks, and missing contextual alias quick-actions on unmapped reconciliation rows.
 
 ## Solution
 
-A modernized, high-performance financial accounting desktop platform built on the Clean Pipelines architecture and the Swiss Financial Terminal design system. The system features fast hybrid ingestion (calamine/polars) into a normalized SQLite WAL cache, a dedicated background worker thread communicating with the UI via a thread-safe event queue, a 3-tier customer-to-curator matching cascade with zero silent data omission, centralized alias management, an atomic Excel exporter with automated backups, pre-flight self-diagnostics, and a cell-by-cell Golden regression verification gate.
+1. **Clean Architecture Boundary Hardening**:
+   - Service pipelines (`ConsolidationPipeline`, `RschIngestionPipeline`, `ReconciliationPipeline`, `SafeExportPipeline`) strictly orchestrate business logic, delegating raw I/O and SQL queries to `core.infra` repositories.
+   - Controllers (`AppController`, `BackendBridge`) act as pure lightweight mediators dispatching commands to domain pipelines.
+2. **Server-Side SQL Pagination & In-DB Search**:
+   - `StagingDataRepository` and `CustomerAliasRepository` execute server-side `LIMIT / OFFSET` and `LIKE` queries directly in SQLite, guaranteeing fluid 60 FPS UI rendering for high-volume datasets.
+3. **Interactive Discrepancy Resolution & Alias CRUD**:
+   - Reconciliation view provides 1-click quick-action cues on unmapped rows to register aliases immediately.
+   - Centralized Alias View provides complete CRUD (Create, Read, Update, Delete) with instant SQL search.
+4. **Swiss Financial Terminal Design Polish**:
+   - UI components use strict semantic color tokens (`Slate 500 #64748B`, `Slate 200 #E2E8F0`, pastel badges) and adhere to the 8px grid scale.
 
 ## User Stories
 
-1. As an Accountant, I want to ingest multiple bank statement files (РСЧ) simultaneously without freezing the UI, so that I can monitor progress in real time while continuing to work.
-2. As a Financial Auditor, I want the system to run a 3-tier matching cascade (Exact → Alias → Fuzzy $\ge 85\%$), so that known customers are matched automatically while ambiguous ones are flagged with a review status.
-3. As an Accountant, I want all unmatched or divergent transactions to be routed to a dedicated Data Loss Audit log rather than dropped, so that no financial entries are silently lost.
-4. As an Operations Manager, I want to manage customer aliases in a dedicated, secure view rather than inline in active tables, so that entity mappings are deliberate, reviewed, and protected against accidental edits.
-5. As an Accountant, I want tables with thousands of financial rows to display smoothly via SQL pagination (50/100 rows) with instant search and status filtering, so that I can quickly inspect records without lag.
-6. As a Financial Controller, I want the system to write Master-Report outputs atomically through temporary files and automatic versioned backups, so that power cuts or app crashes never corrupt production reports.
-7. As an Accountant, I want a clear prompt when target Excel files are locked by another open Excel process, so that I can close Excel and retry or save a timestamped copy without losing calculated data.
-8. As an Auditor, I want financial calculations and cell formatting to be verified cell-by-cell against golden baseline files, so that I have mathematical certainty of zero regression across updates.
-9. As a System Administrator, I want the application to perform automated pre-flight diagnostics of SQLite integrity and network shares, so that environmental issues are detected before accounting workflows begin.
-10. As an Accountant, I want automatic updates to preserve my custom configuration and alias dictionary, so that my customized rules are never overwritten by new version releases.
-11. As an Operations Manager, I want network timeouts to prevent remote file scanning from hanging the application, so that offline or degraded network drives fail gracefully with clear status badges.
-12. As an Accountant, I want monetary figures and currency balances to be displayed in tabular monospaced numbers with vertical decimal alignment, so that I can scan millions and pennies instantaneously.
+1. As a curator, I want high-volume datasets (5,000+ rows) to load instantly with server-side SQL pagination, so that the UI never freezes or stutters.
+2. As a curator, I want to search and filter customer aliases directly against the SQLite database on keystroke, so that searches complete in under 5ms.
+3. As a curator, I want to edit existing alias mappings inline without deleting and re-creating them, so that I can correct typos quickly.
+4. As a curator, I want 1-click navigation from unmapped items in the Reconciliation view to create a new alias, so that I can resolve unmatched counterparties immediately.
+5. As a developer, I want domain pipelines isolated from raw file I/O and SQL mutations, so that domain logic remains 100% testable without database or filesystem mocks.
+6. As a developer, I want `AppController` to delegate operations to dedicated domain pipelines, so that the controller remains lean and maintainable.
+7. As a QA engineer, I want automated architecture boundary tests, golden test suites, and strict mypy gates to pass with zero errors, so that regressions are blocked before release.
 
 ## Implementation Decisions
 
-### Architectural & Domain Layer
-- **Clean Pipelines Architecture**: Decompose business operations into isolated domain pipelines (`ConsolidationPipeline`, `RschIngestionPipeline`, `ReconciliationPipeline`, `ExportPipeline`), reducing the controller to a lightweight mediator.
-- **3-Tier Matching Cascade**: Implement matching logic that evaluates exact normalized strings first, checks the SQLite customer alias repository second, and evaluates token sort ratio fuzzy matching ($\ge 85\%$) third, flagging fuzzy matches with status `Warning / Needs Review`.
-- **Data Loss Audit**: Capture all unmatched, divergent, or template-violating rows in a dedicated audit structure and workbook sheet to guarantee zero silent omission.
-
-### Infrastructure & Storage Layer
-- **Fast Reader & Hybrid Storage**: Utilize fast read parsers (`python-calamine` / `polars`) for file ingestion into SQLite, and `openpyxl` exclusively for producing styled, formula-rich Excel workbooks.
-- **SQLite Relational WAL Storage**: Maintain relational schema tables (`sessions`, `source_files`, `staging_rows`, `reconciliation_matches`, `customer_aliases`, `audit_log`) in SQLite configured with `PRAGMA journal_mode=WAL;` and `PRAGMA synchronous=NORMAL;`.
-- **Safe Atomic Exporter**: Enforce output writing to temporary (`.tmp`) files before atomic filesystem rename, coupled with automated timestamped backup generation in `backups/`.
-- **File Lock Collision Strategy**: Intercept file permission errors when Excel files are locked and provide interactive retry or timestamped copy creation.
-- **Network Timeout Guard**: Wrap SMB network share access in asynchronous worker calls with a 2.5-second timeout to prevent Windows system call thread lockups.
-
-### UI & Presentation Layer
-- **Threaded Worker & Event Queue**: Offload all heavy computation to worker threads communicating with the Flet UI via thread-safe progress and log events (`PipelineProgressEvent`, `LogMessageEvent`, `StatusChangedEvent`).
-- **Centralized Alias View**: Maintain entity alias authoring within a dedicated administrative view (`aliases_view.py`) with explicit search, addition, and deletion controls.
-- **Paginated Financial Grid**: Render high-volume datasets using server-side SQL pagination (`LIMIT / OFFSET`) with instant client-side filtering by status and customer.
-- **Swiss Financial Terminal Compliance**: Enforce visual styling with monospaced numbers (`JetBrains Mono`), muted pastel status badges, compact row spacing, and keyboard shortcuts.
-
-### Diagnostics & Update Layer
-- **Pre-Flight Health Check**: Automatically validate network drive availability, SQLite cache integrity (`PRAGMA integrity_check`), and template integrity on application bootstrap.
-- **Isolated Updates**: Ensure installer and update mechanisms preserve user configuration (`config.yaml`) and database state.
+1. **Pipeline & Layering Decoupling**:
+   - `ConsolidationPipeline`: Extracted into `core.services.pipelines.consolidation_pipeline.py`.
+   - `SafeExportPipeline`: Delegates actual spreadsheet writing to `core.infra.export_writer` / `excel_backup`.
+   - `RschIngestionPipeline`: Delegates SQLite session storage to `core.infra.staging_repo` and `session_repo`.
+   - `ReconciliationPipeline`: Uses domain dataclasses (`CuratorRow`, `ReconciliationResult`) and descriptive variable naming.
+2. **SQL-Backed Paginated Data Grid**:
+   - `StagingDataRepository.fetch_paginated_staging(...)` executes `SELECT ... LIMIT :limit OFFSET :offset`.
+   - `CustomerAliasRepository.search_aliases(query, limit, offset)` executes parameterized `LIKE` query.
+3. **Contextual Discrepancy Quick-Actions**:
+   - Unmapped table rows in `reconciliation_view.py` feature a direct `+ Создать синоним` action button that pre-fills the alias modal.
+4. **Swiss Financial Terminal UI Consistency**:
+   - Replace all ad-hoc Flet colors with tokens in `ui.theme.AppTheme` and enforce 8px spacing rules.
 
 ## Testing Decisions
 
-- **Testing Seam**: The primary testing seam is the Pipeline layer (`ConsolidationPipeline`, `RschIngestionPipeline`, `ReconciliationPipeline`, `ExportPipeline`) and the `BackendBridge` event queue. This allows testing complete workflows end-to-end without UI rendering dependencies.
-- **Good Test Standard**: Tests assert solely on externally observable outcomes—database state, generated Excel cell values and formulas, and emitted pipeline event streams—rather than internal helper methods.
-- **Golden File Verification Gate**: Automated test harness comparing generated test workbooks against verified baseline files cell-by-cell.
-- **Static Quality Gate**: Strict type checking via `mypy` and linting via `ruff` enforced before build packaging.
+1. **Boundary & Layering Tests**: Assert that `core.services.pipelines` does not import `openpyxl` or raw `sqlite3` cursors.
+2. **Repository Pagination Tests**: Verify SQL `LIMIT / OFFSET` behavior and edge cases (empty pages, single-item pages, out-of-bounds offsets).
+3. **Pipeline Integration Tests**: Verify end-to-end execution of `ConsolidationPipeline`, `RschIngestionPipeline`, `ReconciliationPipeline`, and `SafeExportPipeline`.
+4. **Golden File Regression Gate**: 100% pass on all 55 baseline golden comparison tests.
 
 ## Out of Scope
 
-- Multi-tenant cloud SaaS deployment (the application is a standalone Windows desktop solution).
-- Real-time online banking API integrations (ingestion remains file-based from exported bank statements).
-- Arbitrary in-grid spreadsheet formula editing in the desktop UI.
-
-## Further Notes
-
-- Fully adheres to [`CONTEXT.md`](file:///e:/Dlia%20Dashi/Version5/CONTEXT.md), [`DESIGN.md`](file:///e:/Dlia%20Dashi/Version5/DESIGN.md), and architectural decisions ADR 0001 through ADR 0012 in `docs/adr/`.
+- Multi-tenant cloud SaaS deployment.
+- Arbitrary in-grid formula evaluation engine in desktop GUI.
+- Direct external bank API integrations.
