@@ -33,13 +33,9 @@ def build_employees_view(
     count_summary = ft.Text("", size=12, color=ft.Colors.GREY_500)
 
     # 1. File Picker for Attaching Excel file (Reuse from page services)
-    pickers = [s for s in getattr(page, "services", []) if isinstance(s, ft.FilePicker)]
-    if pickers:
-        emp_file_picker = pickers[0]
-    else:
-        emp_file_picker = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.append(emp_file_picker)
+    from ui.components.picker_helpers import get_or_create_file_pickers
+
+    emp_file_picker = get_or_create_file_pickers(page, count=1)[0]
 
     new_emp_name = ft.TextField(
         label="ФИО / Имя сотрудника",

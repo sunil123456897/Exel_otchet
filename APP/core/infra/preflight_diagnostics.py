@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.infra.db_connection import SQLiteConnectionManager
 from core.infra.utils import path_exists_with_timeout
 
 logger = logging.getLogger("PreFlightHealth")
@@ -60,17 +61,13 @@ class PreFlightHealthChecker:
         self.timeout_seconds = timeout_seconds
 
     def _get_connection(self) -> Any:
+        if isinstance(self.db_manager, SQLiteConnectionManager):
+            return self.db_manager.get_connection()
         if hasattr(self.db_manager, "get_connection") and callable(self.db_manager.get_connection):
             return self.db_manager.get_connection()
-        if hasattr(self.db_manager, "connection_manager"):
-            cm = self.db_manager.connection_manager
-            if hasattr(cm, "get_connection") and callable(cm.get_connection):
-                return cm.get_connection()
-        if hasattr(self.db_manager, "_get_connection") and callable(
-            self.db_manager._get_connection
-        ):
-            return self.db_manager._get_connection()
-        raise AttributeError(f"{type(self.db_manager).__name__} has no get_connection method")
+        raise AttributeError(
+            f"{type(self.db_manager).__name__} does not implement get_connection()"
+        )
 
     def check_database(self) -> ComponentHealth:
         try:

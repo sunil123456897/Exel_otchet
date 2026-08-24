@@ -24,19 +24,9 @@ def build_universal_mapper_view(
     """Build the Universal Table Mapper & Reconciliation View."""
 
     # File Pickers (Reuse from page services)
-    pickers = [s for s in getattr(page, "services", []) if isinstance(s, ft.FilePicker)]
-    if len(pickers) >= 2:
-        picker_a, picker_b = pickers[0], pickers[1]
-    elif len(pickers) == 1:
-        picker_a = pickers[0]
-        picker_b = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.append(picker_b)
-    else:
-        picker_a = ft.FilePicker()
-        picker_b = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.extend([picker_a, picker_b])
+    from ui.components.picker_helpers import get_or_create_file_pickers
+
+    picker_a, picker_b = get_or_create_file_pickers(page, count=2)
 
     # Local State references
     file_a_path = [state.universal_file_a]

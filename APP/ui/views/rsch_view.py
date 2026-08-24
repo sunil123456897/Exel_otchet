@@ -18,19 +18,9 @@ def build_rsch_view(
     """Build RSCH bank account report generator view with functional file pickers."""
 
     # 1. File Picker Integration (Reuse from page services)
-    pickers = [s for s in getattr(page, "services", []) if isinstance(s, ft.FilePicker)]
-    if len(pickers) >= 2:
-        file_picker, folder_picker = pickers[0], pickers[1]
-    elif len(pickers) == 1:
-        file_picker = pickers[0]
-        folder_picker = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.append(folder_picker)
-    else:
-        file_picker = ft.FilePicker()
-        folder_picker = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.extend([file_picker, folder_picker])
+    from ui.components.picker_helpers import get_or_create_file_pickers
+
+    file_picker, folder_picker = get_or_create_file_pickers(page, count=2)
 
     # Async Picker Handlers
     async def _pick_files_async() -> None:

@@ -508,41 +508,52 @@ class BackendBridge:
         def _task() -> None:
             try:
                 import datetime as _dt_u
-                from core.infra.universal_mapper import (
-                    read_table_as_universal_rows,
-                    run_universal_reconciliation,
-                    export_universal_reconciliation_to_excel,
+                from core.services.pipelines import (
+                    TableSourceSpec,
+                    UniversalMapperPipeline,
+                    UniversalReconciliationRequest,
                 )
-
-                self.state.update_status("Чтение таблицы А...")
-                rows_a = read_table_as_universal_rows(file_a, sheet_a, name_a, amt_a, id_a, date_a)
-
-                self.state.update_status("Чтение таблицы Б...")
-                rows_b = read_table_as_universal_rows(file_b, sheet_b, name_b, amt_b, id_b, date_b)
-
-                self.state.update_status("Сопоставление строк и вычисление дельт...")
-                result = run_universal_reconciliation(
-                    rows_a=rows_a,
-                    rows_b=rows_b,
-                    file_a_name=file_a.name,
-                    file_b_name=file_b.name,
-                    tolerance=tolerance,
-                    alias_repo=self.alias_repo,
-                )
-                self.state.universal_last_result = result
 
                 ts = _dt_u.datetime.now().strftime("%Y%m%d_%H%M%S")
                 out_p = output_path or (
                     self.app_root / "output" / f"Универсальная_Сверка_{ts}.xlsx"
                 )
-                self.state.update_status("Формирование итогового Excel-акта...")
-                export_universal_reconciliation_to_excel(result, out_p)
 
-                msg = (
-                    f"Сверка завершена! Сопоставлено: {result.total_matched} из "
-                    f"{len(rows_a) + len(rows_b)} ({result.match_rate_percent}%)"
+                pipeline = UniversalMapperPipeline()
+                req = UniversalReconciliationRequest(
+                    source_a=TableSourceSpec(
+                        file_path=file_a,
+                        sheet_name=sheet_a,
+                        name_col=name_a,
+                        amt_col=amt_a,
+                        id_col=id_a,
+                        date_col=date_a,
+                    ),
+                    source_b=TableSourceSpec(
+                        file_path=file_b,
+                        sheet_name=sheet_b,
+                        name_col=name_b,
+                        amt_col=amt_b,
+                        id_col=id_b,
+                        date_col=date_b,
+                    ),
+                    tolerance=tolerance,
+                    output_path=out_p,
+                    alias_repo=self.alias_repo,
                 )
-                self.state.end_operation(True, msg, out_p)
+
+                self.state.update_status("Выполнение сопоставления таблиц...")
+                res = pipeline.execute(req)
+
+                if res.success and res.summary:
+                    self.state.universal_last_result = res.summary
+                    msg = (
+                        f"Сверка завершена! Сопоставлено: {res.summary.total_matched} из "
+                        f"{res.summary.total_rows_a + res.summary.total_rows_b} ({res.summary.match_rate_percent}%)"
+                    )
+                    self.state.end_operation(True, msg, out_p)
+                else:
+                    self.state.end_operation(False, f"Ошибка сверки: {res.error_message}")
             except Exception as err:
                 logger.error("Universal reconciliation failed: %s", err, exc_info=True)
                 self.state.end_operation(False, f"Ошибка универсальной сверки: {err}")

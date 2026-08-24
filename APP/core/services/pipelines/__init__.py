@@ -22,6 +22,12 @@ from core.services.pipelines.safe_export_pipeline import (
     FileLockCollisionError,
     SafeExportPipeline,
 )
+from core.services.pipelines.universal_mapper_pipeline import (
+    TableSourceSpec,
+    UniversalMapperPipeline,
+    UniversalReconciliationRequest,
+    UniversalReconciliationResult,
+)
 
 __all__ = [
     "ConsolidationPipeline",
@@ -38,4 +44,8 @@ __all__ = [
     "ExportResult",
     "FileLockCollisionError",
     "SafeExportPipeline",
+    "TableSourceSpec",
+    "UniversalMapperPipeline",
+    "UniversalReconciliationRequest",
+    "UniversalReconciliationResult",
 ]

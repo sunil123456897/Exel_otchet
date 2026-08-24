@@ -30,19 +30,9 @@ def build_reconciliation_view(
     rsch_path_val = [initial_rsch]
 
     # Pickers (Reuse from page services)
-    pickers = [s for s in getattr(page, "services", []) if isinstance(s, ft.FilePicker)]
-    if len(pickers) >= 2:
-        master_picker, rsch_picker = pickers[0], pickers[1]
-    elif len(pickers) == 1:
-        master_picker = pickers[0]
-        rsch_picker = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.append(rsch_picker)
-    else:
-        master_picker = ft.FilePicker()
-        rsch_picker = ft.FilePicker()
-        if hasattr(page, "services"):
-            page.services.extend([master_picker, rsch_picker])
+    from ui.components.picker_helpers import get_or_create_file_pickers
+
+    master_picker, rsch_picker = get_or_create_file_pickers(page, count=2)
 
     master_text = ft.Text(
         str(master_path_val[0]), size=12, weight=ft.FontWeight.W_500, no_wrap=True
@@ -459,11 +449,22 @@ def build_reconciliation_view(
     results_controls: list[ft.Control] = []
     if state.reconciliation_results:
         results_rows: list[ft.DataRow] = []
-        for r in state.reconciliation_results:
+        for idx, r in enumerate(state.reconciliation_results):
             cust = str(r.get("customer", ""))
             status_str = str(r.get("status", "UNMAPPED"))
             amt_str = str(r.get("amount", "0.00"))
             is_unmapped = status_str.upper() in ("UNMAPPED", "ERROR", "MISMATCH")
+
+            is_even = idx % 2 == 0
+            row_bg = (
+                (
+                    AppTheme.DARK_SURFACE_VARIANT
+                    if state.dark_mode
+                    else AppTheme.LIGHT_SURFACE_VARIANT
+                )
+                if not is_even
+                else ft.Colors.TRANSPARENT
+            )
 
             action_btn = (
                 ft.TextButton(
@@ -477,9 +478,16 @@ def build_reconciliation_view(
 
             results_rows.append(
                 ft.DataRow(
+                    color=row_bg,
                     cells=[
                         ft.DataCell(ft.Text(cust, weight=ft.FontWeight.W_500)),
-                        ft.DataCell(ft.Text(amt_str, font_family="monospace")),
+                        ft.DataCell(
+                            ft.Text(
+                                amt_str,
+                                font_family="JetBrains Mono, Segoe UI Mono, monospace",
+                                text_align=ft.TextAlign.RIGHT,
+                            )
+                        ),
                         ft.DataCell(
                             status_badge(
                                 status_str,
@@ -488,7 +496,7 @@ def build_reconciliation_view(
                             )
                         ),
                         ft.DataCell(action_btn),
-                    ]
+                    ],
                 )
             )
 
@@ -498,7 +506,10 @@ def build_reconciliation_view(
                     ft.DataColumn(
                         label=cast(Any, ft.Text("Контрагент", weight=ft.FontWeight.BOLD))
                     ),
-                    ft.DataColumn(label=cast(Any, ft.Text("Сумма", weight=ft.FontWeight.BOLD))),
+                    ft.DataColumn(
+                        label=cast(Any, ft.Text("Сумма", weight=ft.FontWeight.BOLD)),
+                        numeric=True,
+                    ),
                     ft.DataColumn(label=cast(Any, ft.Text("Статус", weight=ft.FontWeight.BOLD))),
                     ft.DataColumn(label=cast(Any, ft.Text("Действие", weight=ft.FontWeight.BOLD))),
                 ],
