@@ -5,8 +5,18 @@ from core.domain.interfaces import (
     ILogicService as ILogicService,
     IExporter as IExporter,
 )
-from core.domain.utils_helpers import (
+from core.domain.normalization import (
     NumericParsingError as NumericParsingError,
+    parse_decimal as parse_decimal,
+    normalize_token_stream as normalize_token_stream,
+    normalize_canonical_text as normalize_canonical_text,
+)
+from core.domain.records import (
+    ConsolidatedFinancialRecord as ConsolidatedFinancialRecord,
+    RschStatementRecord as RschStatementRecord,
+    ReconciliationMatchItem as ReconciliationMatchItem,
+)
+from core.domain.utils_helpers import (
     to_decimal as to_decimal,
     to_decimal_percent as to_decimal_percent,
 )

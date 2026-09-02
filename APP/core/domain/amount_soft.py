@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 from core.domain.data_loss_log import record_loss
+from core.domain.normalization import NumericParsingError
 from core.domain.utils_helpers import to_decimal_lenient
 
 
@@ -36,7 +37,7 @@ def to_decimal_soft(
     """
     try:
         return to_decimal_lenient(value, error_label=error_label)
-    except (ValueError, ArithmeticError):
+    except (ValueError, ArithmeticError, NumericParsingError):
         record_loss(
             source=source,
             kind=kind,

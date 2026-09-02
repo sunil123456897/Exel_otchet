@@ -4,6 +4,12 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core.domain.records import (
+    ConsolidatedFinancialRecord as ConsolidatedFinancialRecord,
+    RschStatementRecord as RschStatementRecord,
+    ReconciliationMatchItem as ReconciliationMatchItem,
+)
+
 
 class FinancialRowSchema(BaseModel):
     model_config = ConfigDict(coerce_numbers_to_str=True, extra="allow")
@@ -72,9 +78,8 @@ class FinancialRowSchema(BaseModel):
                 return Decimal("0.00")
             return Decimal(str(v))
         try:
-            from core.domain.utils_helpers import to_decimal as parse_dec
+            from core.domain.normalization import parse_decimal
 
-            parsed = parse_dec(v)
-            return parsed if isinstance(parsed, Decimal) else Decimal("0.00")
+            return parse_decimal(v, quantize_cents=True, default_zero=True)
         except Exception:
             return Decimal("0.00")
