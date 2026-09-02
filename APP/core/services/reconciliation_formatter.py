@@ -61,6 +61,93 @@ def candidates_from_records(
     return candidates
 
 
+def _detect_rsch_sheet_header(data: List[List[Any]]) -> tuple[Optional[int], Dict[str, int]]:
+    header_idx = None
+    for r in range(min(len(data), 30)):
+        row_norm = [normalize_text(c) for c in data[r] if c is not None]
+        if any("дата" in c or "число" in c for c in row_norm) and any(
+            "приход" in c or "расход" in c for c in row_norm
+        ):
+            header_idx = r
+            break
+    if header_idx is None:
+        return None, {}
+
+    headers = [normalize_text(c) for c in data[header_idx]]
+    col_map: Dict[str, int] = {}
+    for idx, h in enumerate(headers):
+        if not h:
+            continue
+        if "дата" in h or "число" in h:
+            col_map.setdefault("date", idx)
+        elif "клиент" in h or "заказчик" in h or "проект" in h:
+            col_map.setdefault("customer", idx)
+        elif "контрагент" in h:
+            col_map.setdefault("contractor", idx)
+        elif "приход" in h:
+            col_map.setdefault("income", idx)
+        elif "расход" in h:
+            col_map.setdefault("expense", idx)
+        elif "исполнитель" in h or "куратор" in h:
+            col_map.setdefault("executor", idx)
+        elif "коммент" in h:
+            col_map.setdefault("comment", idx)
+        elif "р/с" in h or "счет" in h:
+            col_map.setdefault("account", idx)
+    return header_idx, col_map
+
+
+def _extract_rsch_candidate(
+    raw_row: List[Any],
+    col_map: Dict[str, int],
+    s_name: str,
+    r_idx: int,
+    start_d: Optional[datetime.date],
+    end_d: Optional[datetime.date],
+) -> Optional[MatchCandidate]:
+    if not raw_row or not any(raw_row):
+        return None
+    d_val = raw_row[col_map["date"]] if "date" in col_map else None
+    d_obj = parse_date_soft(d_val)
+    if start_d and end_d and d_obj and not (start_d <= d_obj <= end_d):
+        return None
+
+    inc = (
+        parse_decimal(raw_row[col_map["income"]], quantize_cents=True, default_zero=True)
+        if "income" in col_map
+        else Decimal("0.00")
+    )
+    exp = (
+        parse_decimal(raw_row[col_map["expense"]], quantize_cents=True, default_zero=True)
+        if "expense" in col_map
+        else Decimal("0.00")
+    )
+    amt = inc if inc != Decimal("0.00") else -abs(exp)
+
+    cust = str(raw_row[col_map["customer"]] or "").strip() if "customer" in col_map else ""
+    contr = str(raw_row[col_map["contractor"]] or "").strip() if "contractor" in col_map else ""
+    exec_name = str(raw_row[col_map["executor"]] or "").strip() if "executor" in col_map else ""
+    acct = str(raw_row[col_map["account"]] or "").strip() if "account" in col_map else ""
+    comm = str(raw_row[col_map["comment"]] or "").strip() if "comment" in col_map else ""
+
+    ident = cust or contr or exec_name
+    return MatchCandidate(
+        id=f"rsch_{s_name}_{r_idx}",
+        identifier=ident,
+        amount=amt,
+        original_record=raw_row,
+        extra_info={
+            "customer": cust,
+            "contractor": contr,
+            "executor": exec_name,
+            "account": acct,
+            "comment": comm,
+            "sheet": s_name,
+            "date": str(d_val or ""),
+        },
+    )
+
+
 def collect_rsch_candidates_from_file(
     rsch_path: Path,
     start_d: Optional[datetime.date] = None,
@@ -75,109 +162,88 @@ def collect_rsch_candidates_from_file(
             data = wb.get_sheet_by_name(s_name).to_python()
             if not data or len(data) < 2:
                 continue
-            header_idx = None
-            for r in range(min(len(data), 30)):
-                row_norm = [normalize_text(c) for c in data[r] if c is not None]
-                if any("дата" in c or "число" in c for c in row_norm) and any(
-                    "приход" in c or "расход" in c for c in row_norm
-                ):
-                    header_idx = r
-                    break
+            header_idx, col_map = _detect_rsch_sheet_header(data)
             if header_idx is None:
                 continue
-
-            headers = [normalize_text(c) for c in data[header_idx]]
-            col_map: Dict[str, int] = {}
-            for idx, h in enumerate(headers):
-                if not h:
-                    continue
-                if "дата" in h or "число" in h:
-                    col_map.setdefault("date", idx)
-                elif "клиент" in h or "заказчик" in h or "проект" in h:
-                    col_map.setdefault("customer", idx)
-                elif "контрагент" in h:
-                    col_map.setdefault("contractor", idx)
-                elif "приход" in h:
-                    col_map.setdefault("income", idx)
-                elif "расход" in h:
-                    col_map.setdefault("expense", idx)
-                elif "исполнитель" in h or "куратор" in h:
-                    col_map.setdefault("executor", idx)
-                elif "коммент" in h:
-                    col_map.setdefault("comment", idx)
-                elif "р/с" in h or "счет" in h:
-                    col_map.setdefault("account", idx)
-
             for r_idx in range(header_idx + 1, len(data)):
-                raw_row = data[r_idx]
-                if not raw_row or not any(raw_row):
-                    continue
-                d_val = raw_row[col_map["date"]] if "date" in col_map else None
-                d_obj = parse_date_soft(d_val)
-                if start_d and end_d and d_obj:
-                    if not (start_d <= d_obj <= end_d):
-                        continue
-
-                inc = (
-                    parse_decimal(
-                        raw_row[col_map["income"]], quantize_cents=True, default_zero=True
-                    )
-                    if "income" in col_map
-                    else Decimal("0.00")
-                )
-                exp = (
-                    parse_decimal(
-                        raw_row[col_map["expense"]], quantize_cents=True, default_zero=True
-                    )
-                    if "expense" in col_map
-                    else Decimal("0.00")
-                )
-                amt = inc if inc != Decimal("0.00") else -abs(exp)
-
-                cust = (
-                    str(raw_row[col_map["customer"]] or "").strip() if "customer" in col_map else ""
-                )
-                contr = (
-                    str(raw_row[col_map["contractor"]] or "").strip()
-                    if "contractor" in col_map
-                    else ""
-                )
-                exec_name = (
-                    str(raw_row[col_map["executor"]] or "").strip() if "executor" in col_map else ""
-                )
-                acct = (
-                    str(raw_row[col_map["account"]] or "").strip() if "account" in col_map else ""
-                )
-                comm = (
-                    str(raw_row[col_map["comment"]] or "").strip() if "comment" in col_map else ""
-                )
-
-                ident = cust or contr or exec_name
-                candidates.append(
-                    MatchCandidate(
-                        id=f"rsch_{s_name}_{r_idx}",
-                        identifier=ident,
-                        amount=amt,
-                        original_record=raw_row,
-                        extra_info={
-                            "customer": cust,
-                            "contractor": contr,
-                            "executor": exec_name,
-                            "account": acct,
-                            "comment": comm,
-                            "sheet": s_name,
-                            "date": str(d_val or ""),
-                        },
-                    )
-                )
+                cand = _extract_rsch_candidate(data[r_idx], col_map, s_name, r_idx, start_d, end_d)
+                if cand:
+                    candidates.append(cand)
     except Exception as exc:
         logger.warning("Error reading RSCH file %s: %s", rsch_path, exc)
-        record_loss(
-            source=str(rsch_path),
-            kind="reconciliation_rsch_read_error",
-            reason=str(exc),
-        )
+        record_loss(source=str(rsch_path), kind="reconciliation_rsch_read_error", reason=str(exc))
     return candidates
+
+
+def _detect_master_sheet_header(data: List[List[Any]]) -> tuple[Optional[int], Dict[str, int]]:
+    header_idx = None
+    for r in range(min(len(data), 30)):
+        row_norm = [normalize_text(c) for c in data[r] if c is not None]
+        if any("заказчик" in c or "клиент" in c or "проект" in c for c in row_norm) and any(
+            "приход" in c or "расход" in c for c in row_norm
+        ):
+            header_idx = r
+            break
+    if header_idx is None:
+        return None, {}
+
+    headers = [normalize_text(c) for c in data[header_idx]]
+    col_map: Dict[str, int] = {}
+    for idx, h in enumerate(headers):
+        if not h:
+            continue
+        if "клиент" in h or "заказчик" in h or "проект" in h:
+            col_map.setdefault("customer", idx)
+        elif "исполнитель" in h or "сотрудник" in h:
+            col_map.setdefault("executor", idx)
+        elif "приход" in h:
+            col_map.setdefault("income", idx)
+        elif "расход" in h:
+            col_map.setdefault("expense", idx)
+        elif "источник" in h:
+            col_map.setdefault("source", idx)
+    return header_idx, col_map
+
+
+def _extract_master_candidate(
+    raw_row: List[Any],
+    col_map: Dict[str, int],
+    curator_name: str,
+    s_name: str,
+    r_idx: int,
+) -> Optional[MatchCandidate]:
+    if not raw_row or not any(raw_row):
+        return None
+    inc = (
+        parse_decimal(raw_row[col_map["income"]], quantize_cents=True, default_zero=True)
+        if "income" in col_map
+        else Decimal("0.00")
+    )
+    exp = (
+        parse_decimal(raw_row[col_map["expense"]], quantize_cents=True, default_zero=True)
+        if "expense" in col_map
+        else Decimal("0.00")
+    )
+    amt = inc if inc != Decimal("0.00") else -abs(exp)
+
+    cust = str(raw_row[col_map["customer"]] or "").strip() if "customer" in col_map else ""
+    exec_name = str(raw_row[col_map["executor"]] or "").strip() if "executor" in col_map else ""
+    src_val = str(raw_row[col_map["source"]] or "").strip() if "source" in col_map else ""
+
+    ident = cust or exec_name
+    return MatchCandidate(
+        id=f"master_{curator_name}_{s_name}_{r_idx}",
+        identifier=ident,
+        amount=amt,
+        original_record=raw_row,
+        extra_info={
+            "customer": cust,
+            "executor": exec_name,
+            "curator": curator_name,
+            "source": src_val,
+            "sheet": s_name,
+        },
+    )
 
 
 def collect_master_candidates_from_file(
@@ -193,85 +259,17 @@ def collect_master_candidates_from_file(
             data = wb.get_sheet_by_name(s_name).to_python()
             if not data or len(data) < 2:
                 continue
-            header_idx = None
-            for r in range(min(len(data), 30)):
-                row_norm = [normalize_text(c) for c in data[r] if c is not None]
-                if any("заказчик" in c or "клиент" in c or "проект" in c for c in row_norm) and any(
-                    "приход" in c or "расход" in c for c in row_norm
-                ):
-                    header_idx = r
-                    break
+            header_idx, col_map = _detect_master_sheet_header(data)
             if header_idx is None:
                 continue
-
-            headers = [normalize_text(c) for c in data[header_idx]]
-            col_map: Dict[str, int] = {}
-            for idx, h in enumerate(headers):
-                if not h:
-                    continue
-                if "клиент" in h or "заказчик" in h or "проект" in h:
-                    col_map.setdefault("customer", idx)
-                elif "исполнитель" in h or "сотрудник" in h:
-                    col_map.setdefault("executor", idx)
-                elif "приход" in h:
-                    col_map.setdefault("income", idx)
-                elif "расход" in h:
-                    col_map.setdefault("expense", idx)
-                elif "источник" in h:
-                    col_map.setdefault("source", idx)
-
             for r_idx in range(header_idx + 1, len(data)):
-                raw_row = data[r_idx]
-                if not raw_row or not any(raw_row):
-                    continue
-                inc = (
-                    parse_decimal(
-                        raw_row[col_map["income"]], quantize_cents=True, default_zero=True
-                    )
-                    if "income" in col_map
-                    else Decimal("0.00")
-                )
-                exp = (
-                    parse_decimal(
-                        raw_row[col_map["expense"]], quantize_cents=True, default_zero=True
-                    )
-                    if "expense" in col_map
-                    else Decimal("0.00")
-                )
-                amt = inc if inc != Decimal("0.00") else -abs(exp)
-
-                cust = (
-                    str(raw_row[col_map["customer"]] or "").strip() if "customer" in col_map else ""
-                )
-                exec_name = (
-                    str(raw_row[col_map["executor"]] or "").strip() if "executor" in col_map else ""
-                )
-                src_val = (
-                    str(raw_row[col_map["source"]] or "").strip() if "source" in col_map else ""
-                )
-
-                ident = cust or exec_name
-                candidates.append(
-                    MatchCandidate(
-                        id=f"master_{curator_name}_{s_name}_{r_idx}",
-                        identifier=ident,
-                        amount=amt,
-                        original_record=raw_row,
-                        extra_info={
-                            "customer": cust,
-                            "executor": exec_name,
-                            "curator": curator_name,
-                            "source": src_val,
-                            "sheet": s_name,
-                        },
-                    )
-                )
+                cand = _extract_master_candidate(data[r_idx], col_map, curator_name, s_name, r_idx)
+                if cand:
+                    candidates.append(cand)
     except Exception as exc:
         logger.warning("Error reading Master file %s: %s", master_path, exc)
         record_loss(
-            source=str(master_path),
-            kind="reconciliation_master_read_error",
-            reason=str(exc),
+            source=str(master_path), kind="reconciliation_master_read_error", reason=str(exc)
         )
     return candidates
 

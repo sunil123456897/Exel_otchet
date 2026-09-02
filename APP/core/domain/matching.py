@@ -301,28 +301,14 @@ class MatchingCascadeEngine:
 
         return "below_fuzzy_threshold"
 
-    def match(
+    def _match_tier1_exact(
         self,
         source_a: Sequence[MatchCandidate],
         source_b: Sequence[MatchCandidate],
-        options: Optional[MatchingOptions] = None,
-    ) -> CascadeMatchSummary:
-        """Execute the 4-tier cascade matching process.
-
-        Args:
-            source_a: Primary candidates to be attributed.
-            source_b: Target pool of candidates to match against.
-            options: Matching tolerances and thresholds.
-
-        Returns:
-            CascadeMatchSummary containing structured results and summary metrics.
-        """
-        opts = options or MatchingOptions()
-        total_primary = len(source_a)
-        claimed_b: set[int] = set()
-        results: dict[int, MatchResultItem] = {}
-
-        # ── Tier 1: Exact Match ───────────────────────────────────────
+        claimed_b: set[int],
+        results: dict[int, MatchResultItem],
+        opts: MatchingOptions,
+    ) -> None:
         for idx_a, cand_a in enumerate(source_a):
             for idx_b, cand_b in enumerate(source_b):
                 if idx_b in claimed_b:
@@ -340,27 +326,41 @@ class MatchingCascadeEngine:
                         )
                         break
 
-        # ── Tier 2: Alias Match ───────────────────────────────────────
+    def _match_tier2_alias(
+        self,
+        source_a: Sequence[MatchCandidate],
+        source_b: Sequence[MatchCandidate],
+        claimed_b: set[int],
+        results: dict[int, MatchResultItem],
+    ) -> None:
         for idx_a, cand_a in enumerate(source_a):
             if idx_a in results:
                 continue
             for idx_b, cand_b in enumerate(source_b):
                 if idx_b in claimed_b:
                     continue
-                if abs(cand_a.amount - cand_b.amount) == Decimal("0.00"):
-                    if self._is_alias_match(cand_a, cand_b):
-                        claimed_b.add(idx_b)
-                        results[idx_a] = MatchResultItem(
-                            status="alias",
-                            primary=cand_a,
-                            matched=cand_b,
-                            score=1.0,
-                            discrepancy=Decimal("0.00"),
-                            reason="customer_alias_match",
-                        )
-                        break
+                if abs(cand_a.amount - cand_b.amount) == Decimal("0.00") and self._is_alias_match(
+                    cand_a, cand_b
+                ):
+                    claimed_b.add(idx_b)
+                    results[idx_a] = MatchResultItem(
+                        status="alias",
+                        primary=cand_a,
+                        matched=cand_b,
+                        score=1.0,
+                        discrepancy=Decimal("0.00"),
+                        reason="customer_alias_match",
+                    )
+                    break
 
-        # ── Tier 3: Fuzzy Match ───────────────────────────────────────
+    def _match_tier3_fuzzy(
+        self,
+        source_a: Sequence[MatchCandidate],
+        source_b: Sequence[MatchCandidate],
+        claimed_b: set[int],
+        results: dict[int, MatchResultItem],
+        opts: MatchingOptions,
+    ) -> None:
         fuzzy_candidates: list[tuple[float, int, int, Decimal]] = []
         for idx_a, cand_a in enumerate(source_a):
             if idx_a in results:
@@ -375,7 +375,7 @@ class MatchingCascadeEngine:
                         fuzzy_candidates.append((score, idx_a, idx_b, disc))
 
         fuzzy_candidates.sort(key=lambda x: (-x[0], x[3]))
-        for score, idx_a, idx_b, disc in fuzzy_candidates:
+        for score, idx_a, idx_b, _disc in fuzzy_candidates:
             if idx_a in results or idx_b in claimed_b:
                 continue
             claimed_b.add(idx_b)
@@ -390,7 +390,13 @@ class MatchingCascadeEngine:
                 reason=f"fuzzy_match_{int(score * 100)}pct",
             )
 
-        # ── Tier 4: Unmapped Fallback ─────────────────────────────────
+    def _match_tier4_unmapped(
+        self,
+        source_a: Sequence[MatchCandidate],
+        source_b: Sequence[MatchCandidate],
+        results: dict[int, MatchResultItem],
+        opts: MatchingOptions,
+    ) -> None:
         for idx_a, cand_a in enumerate(source_a):
             if idx_a in results:
                 continue
@@ -413,6 +419,23 @@ class MatchingCascadeEngine:
                 discrepancy=cand_a.amount,
                 reason=reason,
             )
+
+    def match(
+        self,
+        source_a: Sequence[MatchCandidate],
+        source_b: Sequence[MatchCandidate],
+        options: Optional[MatchingOptions] = None,
+    ) -> CascadeMatchSummary:
+        """Execute the 4-tier cascade matching process."""
+        opts = options or MatchingOptions()
+        total_primary = len(source_a)
+        claimed_b: set[int] = set()
+        results: dict[int, MatchResultItem] = {}
+
+        self._match_tier1_exact(source_a, source_b, claimed_b, results, opts)
+        self._match_tier2_alias(source_a, source_b, claimed_b, results)
+        self._match_tier3_fuzzy(source_a, source_b, claimed_b, results, opts)
+        self._match_tier4_unmapped(source_a, source_b, results, opts)
 
         ordered_matches = [results[i] for i in range(total_primary)]
         matched_exact = sum(1 for m in ordered_matches if m.status == "exact")

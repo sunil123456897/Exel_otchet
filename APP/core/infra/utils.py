@@ -269,6 +269,54 @@ def _maybe_cleanup_local_copy_cache() -> None:
         _CACHE_CLEANUP_DONE = True
 
 
+def _resolve_remote_file_stat(
+    network_path: str,
+    remote_mtime: float | None,
+    remote_size: int | None,
+) -> Any:
+    if remote_mtime is not None and remote_size is not None:
+        try:
+            stat = SimpleNamespace(st_mtime=float(remote_mtime), st_size=int(remote_size))
+            if stat.st_size < 0:
+                raise ValueError("remote_size must be non-negative")
+            return stat
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        return _run_io_with_timeout(os.stat, network_path, timeout=NETWORK_STAT_TIMEOUT_SECONDS)
+    except (TimeoutError, concurrent.futures.TimeoutError):
+        raise OSError(
+            f"Сетевой путь не отвечает за {NETWORK_STAT_TIMEOUT_SECONDS} c: "
+            f"{network_path}. Проверьте подключение диска."
+        ) from None
+    except OSError:
+        return SimpleNamespace(st_mtime=0, st_size=0)
+
+
+def _copy_to_temp_fallback(network_path: str, suffix: str) -> tuple[str, str]:
+    temp_file = None
+    try:
+        fd, temp_file = tempfile.mkstemp(suffix=suffix)
+        os.close(fd)
+        _run_io_with_timeout(
+            shutil.copy2,
+            network_path,
+            temp_file,
+            timeout=NETWORK_COPY_TIMEOUT_SECONDS,
+        )
+        return temp_file, temp_file
+    except Exception as exc:
+        if temp_file and os.path.exists(temp_file):
+            try:
+                os.remove(temp_file)
+            except OSError:
+                pass
+        raise IOError(
+            f"Network copy failed for {network_path} — no local fallback available"
+        ) from exc
+
+
 def get_local_copy(
     network_path: str,
     drive_letters: tuple[str, ...] = ("Q", "Z"),
@@ -286,41 +334,7 @@ def get_local_copy(
     if not is_network:
         return network_path, None
 
-    # stat с таймаутом. Если сетевой диск завис («грузит грузит»), os.stat
-    # блокирует поток минутами; таймаут превращает это в понятную ошибку.
-    # Важно: если stat не прошёл по таймауту — путь недоступен, и пытаться
-    # делать copy2 на тот же путь бессмысленно (он тоже зависнет).
-    stat_unreachable = False
-    if remote_mtime is not None and remote_size is not None:
-        try:
-            stat = SimpleNamespace(st_mtime=float(remote_mtime), st_size=int(remote_size))
-            if stat.st_size < 0:
-                raise ValueError("remote_size must be non-negative")
-        except (TypeError, ValueError):
-            try:
-                stat = _run_io_with_timeout(
-                    os.stat, network_path, timeout=NETWORK_STAT_TIMEOUT_SECONDS
-                )
-            except concurrent.futures.TimeoutError:
-                stat_unreachable = True
-                stat = SimpleNamespace(st_mtime=0, st_size=0)
-            except OSError:
-                stat = SimpleNamespace(st_mtime=0, st_size=0)
-    else:
-        try:
-            stat = _run_io_with_timeout(os.stat, network_path, timeout=NETWORK_STAT_TIMEOUT_SECONDS)
-        except concurrent.futures.TimeoutError:
-            stat_unreachable = True
-            stat = SimpleNamespace(st_mtime=0, st_size=0)
-        except OSError:
-            stat = SimpleNamespace(st_mtime=0, st_size=0)
-
-    if stat_unreachable:
-        raise OSError(
-            f"Сетевой путь не отвечает за {NETWORK_STAT_TIMEOUT_SECONDS} c: "
-            f"{network_path}. Проверьте подключение диска."
-        )
-
+    stat = _resolve_remote_file_stat(network_path, remote_mtime, remote_size)
     stat_mtime_ns = getattr(stat, "st_mtime_ns", int(float(stat.st_mtime) * 1_000_000_000))
     key = hashlib.sha256(f"{network_path}_{stat_mtime_ns}_{stat.st_size}".encode()).hexdigest()[:32]
     suffix = Path(network_path).suffix
@@ -350,26 +364,7 @@ def get_local_copy(
                 f"Network copy timed out for {network_path} after {NETWORK_COPY_TIMEOUT_SECONDS}s"
             )
         except Exception:
-            temp_file = None
-            try:
-                fd, temp_file = tempfile.mkstemp(suffix=suffix)
-                os.close(fd)
-                _run_io_with_timeout(
-                    shutil.copy2,
-                    network_path,
-                    temp_file,
-                    timeout=NETWORK_COPY_TIMEOUT_SECONDS,
-                )
-                return temp_file, temp_file
-            except Exception as exc:
-                if temp_file and os.path.exists(temp_file):
-                    try:
-                        os.remove(temp_file)
-                    except OSError:
-                        pass
-                raise IOError(
-                    f"Network copy failed for {network_path} — no local fallback available"
-                ) from exc
+            return _copy_to_temp_fallback(network_path, suffix)
 
 
 def path_exists_with_timeout(

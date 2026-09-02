@@ -383,47 +383,80 @@ class ConsolidationEngine:
             return False, None, res.warning or "Ошибка записи файла Excel"
         return True, res.output_path, None
 
-    def consolidate(
+    def _prepare_consolidation_context(
         self,
         request: ConsolidationRequest,
-        cancel_event: Optional[threading.Event] = None,
-    ) -> ConsolidationResult:
-        """Consolidate multi-curator financial transactions into output report."""
-        t0 = time.monotonic()
-        self._publish_progress(0.05, f"Запуск консолидации: {request.target_date}")
-
+        cancel_event: Optional[threading.Event],
+        t0: float,
+    ) -> tuple[
+        Optional[ConsolidationResult],
+        Optional[str],
+        Optional[str],
+        Optional[str],
+        Optional[str],
+        Optional[Path],
+        Optional[Dict[str, Any]],
+        Optional[Dict[str, Any]],
+    ]:
         if self._is_cancelled(cancel_event):
-            return ConsolidationResult(
-                success=False,
-                output_path=None,
-                total_rows=0,
-                unmapped_rows=0,
-                error="Операция отменена",
-                execution_time_seconds=time.monotonic() - t0,
+            return (
+                ConsolidationResult(
+                    success=False,
+                    output_path=None,
+                    total_rows=0,
+                    unmapped_rows=0,
+                    error="Операция отменена",
+                    execution_time_seconds=time.monotonic() - t0,
+                ),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
             )
 
         session_type, eff_target, eff_start, eff_end, date_err = self._resolve_period_dates(request)
         if date_err:
-            return ConsolidationResult(
-                success=False,
-                output_path=None,
-                total_rows=0,
-                unmapped_rows=0,
-                error=date_err,
-                execution_time_seconds=time.monotonic() - t0,
+            return (
+                ConsolidationResult(
+                    success=False,
+                    output_path=None,
+                    total_rows=0,
+                    unmapped_rows=0,
+                    error=date_err,
+                    execution_time_seconds=time.monotonic() - t0,
+                ),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
             )
 
         curator_config, cfg = self._resolve_curator_config(request)
         output_path = self._resolve_target_path(request, curator_config)
 
         if not self._check_report_writable(output_path, curator_config):
-            return ConsolidationResult(
-                success=False,
-                output_path=None,
-                total_rows=0,
-                unmapped_rows=0,
-                error="Файл отчета занят в Excel! Закройте его и повторите.",
-                execution_time_seconds=time.monotonic() - t0,
+            return (
+                ConsolidationResult(
+                    success=False,
+                    output_path=None,
+                    total_rows=0,
+                    unmapped_rows=0,
+                    error="Файл отчета занят в Excel! Закройте его и повторите.",
+                    execution_time_seconds=time.monotonic() - t0,
+                ),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
             )
 
         employees_map = self._resolve_employee_map(request, curator_config, cfg)
@@ -433,15 +466,44 @@ class ConsolidationEngine:
                 kind="no_files",
                 reason=f"No curator files found for date {request.target_date}",
             )
-            return ConsolidationResult(
-                success=False,
-                output_path=None,
-                total_rows=0,
-                unmapped_rows=0,
-                error="Файлы кураторов не найдены",
-                execution_time_seconds=time.monotonic() - t0,
+            return (
+                ConsolidationResult(
+                    success=False,
+                    output_path=None,
+                    total_rows=0,
+                    unmapped_rows=0,
+                    error="Файлы кураторов не найдены",
+                    execution_time_seconds=time.monotonic() - t0,
+                ),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
             )
 
+        return (
+            None,
+            session_type,
+            eff_target,
+            eff_start,
+            eff_end,
+            output_path,
+            curator_config,
+            employees_map,
+        )
+
+    def _run_session_ingestion(
+        self,
+        employees_map: Dict[str, Any],
+        session_type: Optional[str],
+        eff_target: Optional[str],
+        eff_start: Optional[str],
+        eff_end: Optional[str],
+        cancel_event: Optional[threading.Event],
+    ) -> tuple[bool, str, List[Dict[str, Any]]]:
         session_id = str(uuid.uuid4())
         if self.persistence and hasattr(self.persistence, "save_session"):
             meta: Dict[str, Any] = {"type": session_type}
@@ -455,9 +517,52 @@ class ConsolidationEngine:
         ingest_ok, file_errors = self._ingest_curator_files(
             employees_map, session_id, eff_target, eff_start, eff_end, cancel_event
         )
+        for ferr in file_errors:
+            record_loss(
+                source=str(ferr.get("path") or ""),
+                kind="file_error",
+                reason=str(ferr.get("error") or "Ошибка чтения файла"),
+            )
+
         if not ingest_ok:
             if self.persistence and hasattr(self.persistence, "update_session_status"):
                 self.persistence.update_session_status(session_id, "failed")
+            return False, session_id, file_errors
+        return True, session_id, file_errors
+
+    def consolidate(
+        self,
+        request: ConsolidationRequest,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> ConsolidationResult:
+        """Consolidate multi-curator financial transactions into output report."""
+        t0 = time.monotonic()
+        self._publish_progress(0.05, f"Запуск консолидации: {request.target_date}")
+
+        (
+            early_exit,
+            session_type,
+            eff_target,
+            eff_start,
+            eff_end,
+            output_path,
+            curator_config,
+            employees_map,
+        ) = self._prepare_consolidation_context(request, cancel_event, t0)
+        if early_exit or output_path is None or employees_map is None:
+            return early_exit or ConsolidationResult(
+                success=False,
+                output_path=None,
+                total_rows=0,
+                unmapped_rows=0,
+                error="Ошибка контекста",
+                execution_time_seconds=time.monotonic() - t0,
+            )
+
+        ingest_ok, session_id, file_errors = self._run_session_ingestion(
+            employees_map, session_type, eff_target, eff_start, eff_end, cancel_event
+        )
+        if not ingest_ok:
             return ConsolidationResult(
                 success=False,
                 output_path=None,
@@ -465,13 +570,6 @@ class ConsolidationEngine:
                 unmapped_rows=0,
                 error="Не удалось обработать файлы сотрудников",
                 execution_time_seconds=time.monotonic() - t0,
-            )
-
-        for ferr in file_errors:
-            record_loss(
-                source=str(ferr.get("path") or ""),
-                kind="file_error",
-                reason=str(ferr.get("error") or "Ошибка чтения файла"),
             )
 
         if self._is_cancelled(cancel_event):

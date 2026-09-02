@@ -55,6 +55,62 @@ class HeaderDetectionMixin:
     def _matches_any_header_token(self, header_value: str, tokens: List[str]) -> bool:
         return any(token and token in header_value for token in tokens)
 
+    def _build_mapped_by_index(self, col_map: Dict[str, int], header_count: int) -> Dict[int, str]:
+        mapped: Dict[int, str] = {}
+        for key in STRICT_TEMPLATE_ORDER:
+            col_idx = col_map.get(key)
+            if col_idx is not None and col_idx < header_count and col_idx not in mapped:
+                mapped[col_idx] = key
+        return mapped
+
+    def _find_hard_structure_error(
+        self, header_row: List[Any], normalized_headers: List[str], mapped_by_index: Dict[int, str]
+    ) -> Optional[tuple[str, str]]:
+        missing_keys = [k for k in STRICT_TEMPLATE_ORDER if k not in mapped_by_index.values()]
+        hard_missing = [k for k in missing_keys if k not in STRICT_OPTIONAL_KEYS]
+        if hard_missing:
+            return (
+                "hard_structure",
+                "missing columns: "
+                + ", ".join(self._preferred_header_name(k) for k in hard_missing),
+            )
+
+        real_unexpected = [
+            str(header_row[idx]).strip()
+            for idx, val in enumerate(normalized_headers)
+            if val
+            and idx not in mapped_by_index
+            and not self._is_soft_extra_header(idx, str(header_row[idx]).strip(), mapped_by_index)
+        ]
+        if real_unexpected:
+            return ("hard_structure", f"unexpected columns: {', '.join(real_unexpected)}")
+
+        present_keys = [k for _, k in sorted(mapped_by_index.items())]
+        expected_order = [k for k in STRICT_TEMPLATE_ORDER if k in present_keys]
+        if present_keys != expected_order:
+            return ("hard_structure", "column order mismatch: " + " -> ".join(present_keys))
+        return None
+
+    def _find_alias_only_headers(
+        self, header_row: List[Any], normalized_headers: List[str], mapped_by_index: Dict[int, str]
+    ) -> List[str]:
+        alias_only: List[str] = []
+        for idx, key in sorted(mapped_by_index.items()):
+            h_val = normalized_headers[idx]
+            if self._matches_any_header_token(h_val, self._normalized_markers.get(key, [])):
+                continue
+            alias_match = next(
+                (a for a in self._normalized_aliases.get(key, []) if a and a in h_val),
+                None,
+            )
+            if alias_match is None and key == "broker1" and h_val == "посредник":
+                alias_match = h_val
+            if alias_match:
+                alias_only.append(
+                    f"{str(header_row[idx]).strip()} -> {self._preferred_header_name(key)}"
+                )
+        return alias_only
+
     def _classify_header_structure(
         self, header_row: List[Any], col_map: Dict[str, int]
     ) -> tuple[Optional[str], Optional[str]]:
@@ -62,29 +118,22 @@ class HeaderDetectionMixin:
             return None, None
 
         normalized_headers = [normalize_header_text(v) for v in header_row]
-        mapped_by_index = {}
-        for key in STRICT_TEMPLATE_ORDER:
-            col_idx = col_map.get(key)
-            if (
-                col_idx is not None
-                and col_idx < len(normalized_headers)
-                and col_idx not in mapped_by_index
-            ):
-                mapped_by_index[col_idx] = key
+        mapped_by_index = self._build_mapped_by_index(col_map, len(normalized_headers))
         if not mapped_by_index:
             return None, None
 
-        missing_keys = [
-            key for key in STRICT_TEMPLATE_ORDER if key not in mapped_by_index.values()
-        ]
-        hard_missing = [key for key in missing_keys if key not in STRICT_OPTIONAL_KEYS]
-        if hard_missing:
-            return (
-                "hard_structure",
-                "missing columns: "
-                + ", ".join(self._preferred_header_name(key) for key in hard_missing),
-            )
+        hard_err = self._find_hard_structure_error(header_row, normalized_headers, mapped_by_index)
+        if hard_err:
+            return hard_err
 
+        alias_only_headers = self._find_alias_only_headers(
+            header_row, normalized_headers, mapped_by_index
+        )
+        if alias_only_headers:
+            return ("soft_structure", "unsupported header name: " + "; ".join(alias_only_headers))
+
+        soft_reasons = []
+        missing_keys = [k for k in STRICT_TEMPLATE_ORDER if k not in mapped_by_index.values()]
         unexpected_header_items = [
             (idx, str(header_row[idx]).strip())
             for idx, value in enumerate(normalized_headers)
@@ -95,52 +144,6 @@ class HeaderDetectionMixin:
             for idx, header in unexpected_header_items
             if self._is_soft_extra_header(idx, header, mapped_by_index)
         ]
-        real_unexpected_headers = [
-            header
-            for idx, header in unexpected_header_items
-            if not self._is_soft_extra_header(idx, header, mapped_by_index)
-        ]
-        if real_unexpected_headers:
-            return (
-                "hard_structure",
-                f"unexpected columns: {', '.join(real_unexpected_headers)}",
-            )
-
-        present_keys = [key for _, key in sorted(mapped_by_index.items())]
-        expected_order = [key for key in STRICT_TEMPLATE_ORDER if key in present_keys]
-        if present_keys != expected_order:
-            return (
-                "hard_structure",
-                "column order mismatch: " + " -> ".join(present_keys),
-            )
-
-        alias_only_headers = []
-        for idx, key in sorted(mapped_by_index.items()):
-            header_value = normalized_headers[idx]
-            if self._matches_any_header_token(header_value, self._normalized_markers.get(key, [])):
-                continue
-            alias_match = next(
-                (
-                    alias
-                    for alias in self._normalized_aliases.get(key, [])
-                    if alias and alias in header_value
-                ),
-                None,
-            )
-            if alias_match is None and key == "broker1" and header_value == "посредник":
-                alias_match = header_value
-            if alias_match:
-                alias_only_headers.append(
-                    f"{str(header_row[idx]).strip()} -> {self._preferred_header_name(key)}"
-                )
-
-        if alias_only_headers:
-            return (
-                "soft_structure",
-                "unsupported header name: " + "; ".join(alias_only_headers),
-            )
-
-        soft_reasons = []
         if helper_headers:
             soft_reasons.append("helper columns: " + ", ".join(helper_headers))
         soft_missing = [

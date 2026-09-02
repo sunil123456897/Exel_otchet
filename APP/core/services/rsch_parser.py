@@ -179,6 +179,89 @@ def parse_row_record(
     return record, is_unmapped
 
 
+def _process_sheet_data(
+    sheet_data: List[List[Any]],
+    file_path: Path,
+    sheet_name: str,
+    filter_mode: str,
+    start_d: Optional[datetime.date],
+    end_d: Optional[datetime.date],
+) -> tuple[List[Dict[str, Any]], int]:
+    if not sheet_data or len(sheet_data) < 2:
+        return [], 0
+    header_info = find_header_row(sheet_data)
+    if header_info is None:
+        return [], 0
+
+    h_idx, col_map = header_info
+    rows: List[Dict[str, Any]] = []
+    unmapped = 0
+    for r_idx in range(h_idx + 1, len(sheet_data)):
+        row_raw = sheet_data[r_idx]
+        if not row_raw or not any(row_raw):
+            continue
+        rec, was_unmapped = parse_row_record(
+            row_raw,
+            col_map,
+            file_path,
+            sheet_name,
+            filter_mode,
+            start_d,
+            end_d,
+        )
+        if was_unmapped:
+            unmapped += 1
+        if rec is not None:
+            rows.append(rec)
+    return rows, unmapped
+
+
+def _read_calamine(
+    p: Path,
+    file_path: Path,
+    filter_mode: str,
+    start_d: Optional[datetime.date],
+    end_d: Optional[datetime.date],
+) -> tuple[List[Dict[str, Any]], int]:
+    wb = CalamineWorkbook.from_path(str(p))
+    total_rows: List[Dict[str, Any]] = []
+    total_unmapped = 0
+    for sheet_name in wb.sheet_names:
+        sheet_data = wb.get_sheet_by_name(sheet_name).to_python()
+        s_rows, s_unmapped = _process_sheet_data(
+            sheet_data, file_path, sheet_name, filter_mode, start_d, end_d
+        )
+        total_rows.extend(s_rows)
+        total_unmapped += s_unmapped
+    return total_rows, total_unmapped
+
+
+def _read_openpyxl_fallback(
+    p: Path,
+    file_path: Path,
+    filter_mode: str,
+    start_d: Optional[datetime.date],
+    end_d: Optional[datetime.date],
+) -> tuple[List[Dict[str, Any]], int]:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(str(p), data_only=True, read_only=True)
+    total_rows: List[Dict[str, Any]] = []
+    total_unmapped = 0
+    try:
+        for s_name in wb.sheetnames:
+            ws = wb[s_name]
+            raw_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            s_rows, s_unmapped = _process_sheet_data(
+                raw_rows, file_path, s_name, filter_mode, start_d, end_d
+            )
+            total_rows.extend(s_rows)
+            total_unmapped += s_unmapped
+    finally:
+        wb.close()
+    return total_rows, total_unmapped
+
+
 def read_workbook_statements(
     file_path: Path,
     filter_mode: str,
@@ -187,66 +270,7 @@ def read_workbook_statements(
 ) -> tuple[List[Dict[str, Any]], int]:
     local_path, _ = get_local_copy(str(file_path), drive_letters=("Q", "Z"))
     p = Path(local_path)
-    rows: List[Dict[str, Any]] = []
-    unmapped = 0
-
     try:
-        wb = CalamineWorkbook.from_path(str(p))
-        for sheet_name in wb.sheet_names:
-            sheet_data = wb.get_sheet_by_name(sheet_name).to_python()
-            if not sheet_data or len(sheet_data) < 2:
-                continue
-            header_info = find_header_row(sheet_data)
-            if header_info is None:
-                continue
-            h_idx, col_map = header_info
-            for r_idx in range(h_idx + 1, len(sheet_data)):
-                row_raw = sheet_data[r_idx]
-                if not row_raw or not any(row_raw):
-                    continue
-                rec, was_unmapped = parse_row_record(
-                    row_raw,
-                    col_map,
-                    file_path,
-                    sheet_name,
-                    filter_mode,
-                    start_d,
-                    end_d,
-                )
-                if was_unmapped:
-                    unmapped += 1
-                if rec is not None:
-                    rows.append(rec)
+        return _read_calamine(p, file_path, filter_mode, start_d, end_d)
     except Exception:
-        import openpyxl
-
-        wb_fallback = openpyxl.load_workbook(str(p), data_only=True, read_only=True)
-        for s_name in wb_fallback.sheetnames:
-            ws = wb_fallback[s_name]
-            raw_rows = [list(r) for r in ws.iter_rows(values_only=True)]
-            if not raw_rows or len(raw_rows) < 2:
-                continue
-            header_info = find_header_row(raw_rows)
-            if header_info is None:
-                continue
-            h_idx, col_map = header_info
-            for r_idx in range(h_idx + 1, len(raw_rows)):
-                fallback_row = raw_rows[r_idx]
-                if not fallback_row or not any(fallback_row):
-                    continue
-                rec, was_unmapped = parse_row_record(
-                    fallback_row,
-                    col_map,
-                    file_path,
-                    s_name,
-                    filter_mode,
-                    start_d,
-                    end_d,
-                )
-                if was_unmapped:
-                    unmapped += 1
-                if rec is not None:
-                    rows.append(rec)
-        wb_fallback.close()
-
-    return rows, unmapped
+        return _read_openpyxl_fallback(p, file_path, filter_mode, start_d, end_d)

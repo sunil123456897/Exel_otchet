@@ -99,71 +99,78 @@ def _quantize(val: Decimal, *, quantize_cents: bool) -> Decimal:
     return val
 
 
+def _parse_numeric_primitive(
+    val: int | float | Decimal, *, default_zero: bool, quantize_cents: bool
+) -> Decimal:
+    if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+        if default_zero:
+            return _zero_result(quantize_cents=quantize_cents)
+        raise NumericParsingError(f"Invalid numeric value: {val}")
+    if isinstance(val, Decimal) and (val.is_nan() or val.is_infinite()):
+        if default_zero:
+            return _zero_result(quantize_cents=quantize_cents)
+        raise NumericParsingError(f"Invalid numeric value: {val}")
+    return _quantize(Decimal(str(val)), quantize_cents=quantize_cents)
+
+
+def _is_zero_literal(s_raw: str) -> bool:
+    if not s_raw or s_raw in _ZERO_DASHES:
+        return True
+    return s_raw.lower() in _ZERO_KEYWORDS
+
+
+def _normalize_separators(s: str) -> str:
+    if RE_SCIENTIFIC.match(s):
+        return s.replace(",", ".")
+    if "," in s and "." in s:
+        last_dot = s.rfind(".")
+        last_comma = s.rfind(",")
+        if last_comma > last_dot:
+            return s.replace(".", "").replace(",", ".")
+        return s.replace(",", "")
+    if "," in s:
+        return s.replace(",", ".") if s.count(",") == 1 else s.replace(",", "")
+    if s.count(".") > 1:
+        parts = s.split(".")
+        return "".join(parts[:-1]) + "." + parts[-1]
+    return s
+
+
 def parse_decimal(
     val: Any,
     *,
     quantize_cents: bool = True,
     default_zero: bool = True,
 ) -> Decimal:
-    """Canonical decimal parser for financial amounts.
-
-    Handles formatted amounts, scientific notation, currencies, European
-    comma/dot decimals, negative parenthesized amounts, whitespace, and
-    non-breaking spaces.
-
-    When `default_zero=True`, empty/None/inf/nan/hyphen returns `Decimal("0.00")`
-    (or `Decimal("0")`). When an invalid string cannot be parsed, raises
-    `NumericParsingError(f"Invalid numeric value: {val}")`.
-    """
-    if val is None or val == "":
-        if default_zero:
-            return _zero_result(quantize_cents=quantize_cents)
-        raise NumericParsingError(f"Invalid numeric value: {val}")
-
-    if isinstance(val, bool):
+    """Canonical decimal parser for financial amounts."""
+    if val is None or val == "" or isinstance(val, bool):
         if default_zero:
             return _zero_result(quantize_cents=quantize_cents)
         raise NumericParsingError(f"Invalid numeric value: {val}")
 
     if isinstance(val, (int, float, Decimal)):
-        if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
-            if default_zero:
-                return _zero_result(quantize_cents=quantize_cents)
-            raise NumericParsingError(f"Invalid numeric value: {val}")
-        if isinstance(val, Decimal) and (val.is_nan() or val.is_infinite()):
-            if default_zero:
-                return _zero_result(quantize_cents=quantize_cents)
-            raise NumericParsingError(f"Invalid numeric value: {val}")
-        return _quantize(Decimal(str(val)), quantize_cents=quantize_cents)
+        return _parse_numeric_primitive(
+            val, default_zero=default_zero, quantize_cents=quantize_cents
+        )
 
     s_raw = str(val).strip()
-    if not s_raw:
+    if _is_zero_literal(s_raw):
         if default_zero:
             return _zero_result(quantize_cents=quantize_cents)
         raise NumericParsingError(f"Invalid numeric value: {val}")
 
-    if s_raw in _ZERO_DASHES:
-        if default_zero:
-            return _zero_result(quantize_cents=quantize_cents)
-        raise NumericParsingError(f"Invalid numeric value: {val}")
-
-    s_lower = s_raw.lower()
-    if s_lower in _ZERO_KEYWORDS:
-        if default_zero:
-            return _zero_result(quantize_cents=quantize_cents)
-        raise NumericParsingError(f"Invalid numeric value: {val}")
-
-    if s_lower in _INVALID_KEYWORD_TOKENS:
+    if s_raw.lower() in _INVALID_KEYWORD_TOKENS:
         raise NumericParsingError(f"Invalid numeric value: {s_raw}")
 
     is_negative = "(" in s_raw and ")" in s_raw
-
     try:
-        s = RE_CURRENCY_PRE.sub("", s_raw)
-        s = s.translate(TRANS_REMOVE_SPACE)
-        s = s.replace("(", "").replace(")", "")
-        s = RE_CURRENCY_POST.sub("", s)
-        s = RE_NUMERIC_CLEAN.sub("", s)
+        s = (
+            RE_CURRENCY_PRE.sub("", s_raw)
+            .translate(TRANS_REMOVE_SPACE)
+            .replace("(", "")
+            .replace(")", "")
+        )
+        s = RE_NUMERIC_CLEAN.sub("", RE_CURRENCY_POST.sub("", s))
 
         if not s or s in _ZERO_DASHES:
             if default_zero and (s in _ZERO_DASHES or not s_raw or any(c.isdigit() for c in s_raw)):
@@ -174,30 +181,9 @@ def parse_decimal(
         if not any(c.isdigit() for c in s):
             raise NumericParsingError(f"Invalid numeric value: {val}")
 
-        if RE_SCIENTIFIC.match(s):
-            s = s.replace(",", ".")
-            res = Decimal(s)
-        else:
-            if "," in s and "." in s:
-                last_dot = s.rfind(".")
-                last_comma = s.rfind(",")
-                if last_comma > last_dot:
-                    s = s.replace(".", "").replace(",", ".")
-                else:
-                    s = s.replace(",", "")
-            elif "," in s:
-                if s.count(",") == 1:
-                    s = s.replace(",", ".")
-                else:
-                    s = s.replace(",", "")
-            elif s.count(".") > 1:
-                parts = s.split(".")
-                s = "".join(parts[:-1]) + "." + parts[-1]
-            res = Decimal(s)
-
+        res = Decimal(_normalize_separators(s))
         if is_negative:
             res = -abs(res)
-
         return _quantize(res, quantize_cents=quantize_cents)
     except Exception as exc:
         if isinstance(exc, NumericParsingError):
