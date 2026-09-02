@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import concurrent.futures
 import logging
 import threading
 import time
@@ -34,6 +37,9 @@ from core.services.pipelines import (
     ReconciliationPipeline,
     RschIngestionPipeline,
     SafeExportPipeline,
+    UniversalMapperPipeline,
+    UniversalReconciliationRequest,
+    UniversalReconciliationResult,
 )
 from core.app.cancellation import cancel_message as _cancel_message, is_cancelled as _is_cancelled
 from core.services.reconciliation_engine import (
@@ -66,6 +72,7 @@ class AppController:
         logic_service: ILogicService,
         writer: IExporter,
         alias_repo: Any = None,
+        event_queue: Optional[WorkerEventQueue] = None,
     ) -> None:
         self.config_controller = config_controller
         self.ingestion = ingestion
@@ -75,7 +82,8 @@ class AppController:
         self.writer = writer
         self.alias_repo = alias_repo
 
-        self.event_queue = WorkerEventQueue()
+        self.event_queue = event_queue if event_queue is not None else WorkerEventQueue()
+        self.cancel_event: threading.Event = threading.Event()
         self.discovery = DiscoveryService(config_controller, ingestion, persistence=persistence)
         self.consolidation_engine = ConsolidationEngine(
             persistence=self.persistence,
@@ -113,6 +121,7 @@ class AppController:
             event_queue=self.event_queue,
             engine=self.reconciliation_engine,
         )
+        self.universal_mapper_pipeline = UniversalMapperPipeline(event_queue=self.event_queue)
         self.export_pipeline = SafeExportPipeline()
         self._max_workers = resolve_max_workers(getattr(config_controller, "config", None))
         self._executor = DaemonThreadPoolExecutor(
@@ -168,13 +177,27 @@ class AppController:
         """Discover and return employee-to-file mapping."""
         return self.discovery.get_employees_map(allow_network_scan=allow_network_scan)
 
+    def submit_task(
+        self, fn: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> concurrent.futures.Future[Any]:
+        """Submit a background worker task directly to the controller's thread pool executor."""
+        return self._executor.submit(fn, *args, **kwargs)
+
     def _start_thread(self, target: Callable[..., Any]) -> None:
-        """Start a task thread and track it for graceful shutdown."""
-        t = threading.Thread(target=target, daemon=True)
-        with self._lock:
-            self._active_threads = [th for th in self._active_threads if th.is_alive()]
-            self._active_threads.append(t)
-        t.start()
+        """Dispatch a task cleanly to the worker pool and track for graceful shutdown."""
+        self._executor.submit(target)
+
+    def cancel(self) -> None:
+        """Signal cooperative cancellation to running workers and active engines."""
+        self.cancel_event.set()
+
+    def reset_cancel(self) -> None:
+        """Clear cooperative cancellation flag."""
+        self.cancel_event.clear()
+
+    def is_cancelled(self) -> bool:
+        """Return True if cancellation has been requested."""
+        return self.cancel_event.is_set()
 
     def _cache_employees_map(self, employees_map: Dict[str, List[Dict[str, Any]]]) -> None:
         with self._lock:
@@ -292,9 +315,11 @@ class AppController:
             end_date=end_date_str,
         )
 
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
+
         def task() -> None:
             on_progress(10.0)
-            res = self.consolidation_engine.consolidate(req, cancel_event=cancel_event)
+            res = self.consolidation_engine.consolidate(req, cancel_event=eff_cancel)
             on_progress(100.0)
             if res.success:
                 on_complete(
@@ -437,6 +462,7 @@ class AppController:
         cancel_event: Optional[threading.Event] = None,
     ) -> None:
         """Rebuild daily reports, rebuild RSC, then write one 3-sheet reconciliation."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
 
         def task() -> None:
             execute_auto_reconciliation_day_task(
@@ -447,7 +473,7 @@ class AppController:
                 output_path,
                 selected_date,
                 on_complete,
-                cancel_event,
+                eff_cancel,
                 rsch_engine=self.rsch_engine,
                 recon_engine=self.reconciliation_engine,
             )
@@ -464,8 +490,9 @@ class AppController:
         cancel_event: Optional[threading.Event] = None,
     ) -> None:
         """Build a reconciliation report from already selected report and RSC files."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
         self._reconciliation.run_reconciliation_report(
-            master_paths, rsch_path, output_path, selected_date, on_complete, cancel_event
+            master_paths, rsch_path, output_path, selected_date, on_complete, eff_cancel
         )
 
     def run_rsch_report(
@@ -479,12 +506,13 @@ class AppController:
         on_current_file: Optional[Callable[[str, int, int], None]] = None,
     ) -> None:
         """Build an RSC control report from selected workbooks."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
         self._rsch.run_rsch_report(
             source_paths,
             output_path,
             selected_date,
             on_complete,
-            cancel_event,
+            eff_cancel,
             on_progress=on_progress,
             on_current_file=on_current_file,
         )
@@ -501,13 +529,14 @@ class AppController:
         on_current_file: Optional[Callable[[str, int, int], None]] = None,
     ) -> None:
         """Build one RSC control workbook with one sheet per row date in range."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
         self._rsch.run_rsch_report_period(
             source_paths,
             output_path,
             start_date,
             end_date,
             on_complete,
-            cancel_event,
+            eff_cancel,
             on_progress=on_progress,
             on_current_file=on_current_file,
         )
@@ -522,8 +551,9 @@ class AppController:
         cancel_event: Optional[threading.Event] = None,
     ) -> None:
         """Build separate RSC workbooks for each date in the selected range."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
         self._rsch.run_rsch_report_period_batch(
-            source_paths, output_dir, start_date, end_date, on_complete, cancel_event
+            source_paths, output_dir, start_date, end_date, on_complete, eff_cancel
         )
 
     def run_rsch_report_batch(
@@ -535,8 +565,9 @@ class AppController:
         cancel_event: Optional[threading.Event] = None,
     ) -> None:
         """Build separate RSC reports per source workbook."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
         self._rsch.run_rsch_report_batch(
-            source_paths, output_paths, selected_date, on_complete, cancel_event
+            source_paths, output_paths, selected_date, on_complete, eff_cancel
         )
 
     def run_rsch_consolidation(
@@ -547,12 +578,13 @@ class AppController:
         cancel_event: Optional[threading.Event] = None,
     ) -> RschResult:
         """Run RSCH bank statement consolidation through deep RschEngine."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
         req = RschRequest(
             target_date=target_date,
             source_paths=source_paths,
             output_path=output_path,
         )
-        return self.rsch_engine.process_statements(req, cancel_event=cancel_event)
+        return self.rsch_engine.process_statements(req, cancel_event=eff_cancel)
 
     def run_rsch(
         self,
@@ -575,7 +607,8 @@ class AppController:
         cancel_event: Optional[threading.Event] = None,
     ) -> ReconciliationResult:
         """Run discrepancy reconciliation through deep ReconciliationEngine."""
-        return self.reconciliation_engine.reconcile(request, cancel_event=cancel_event)
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
+        return self.reconciliation_engine.reconcile(request, cancel_event=eff_cancel)
 
     def run_auto_reconciliation(
         self,
@@ -585,8 +618,81 @@ class AppController:
         """Convenience alias for run_reconciliation."""
         return self.run_reconciliation(request, cancel_event=cancel_event)
 
+    def run_universal_reconciliation(
+        self,
+        source_a: Any = None,
+        source_b: Any = None,
+        tolerance: str | float = "0.00",
+        output_path: Optional[Path] = None,
+        request: Optional[UniversalReconciliationRequest] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> UniversalReconciliationResult:
+        """Launch universal mapping reconciliation through the controller facade."""
+        eff_cancel = cancel_event if cancel_event is not None else self.cancel_event
+        if request is None:
+            if source_a is None or source_b is None:
+                raise ValueError("Either request or both source_a and source_b must be provided")
+            request = UniversalReconciliationRequest(
+                source_a=source_a,
+                source_b=source_b,
+                tolerance=tolerance,
+                output_path=output_path,
+                alias_repo=self.alias_repo,
+                cancel_event=eff_cancel,
+            )
+        else:
+            if request.alias_repo is None and self.alias_repo is not None:
+                request.alias_repo = self.alias_repo
+            if request.cancel_event is None:
+                request.cancel_event = eff_cancel
+        return self.universal_mapper_pipeline.execute(request)
+
+    def execute_vacuum(self) -> None:
+        """Run database maintenance (purge old sessions, cache cleanup, and VACUUM) safely."""
+        if hasattr(self.persistence, "wait_for_writes"):
+            try:
+                self.persistence.wait_for_writes(timeout=5.0)
+            except Exception as e:
+                logging.warning("wait_for_writes before VACUUM failed: %s", e)
+
+        if hasattr(self.persistence, "purge_old_sessions"):
+            try:
+                self.persistence.purge_old_sessions(max_age_days=14)
+            except Exception as e:
+                logging.warning("purge_old_sessions before VACUUM failed: %s", e)
+
+        get_conn = getattr(self.persistence, "get_connection", None)
+        if not callable(get_conn):
+            conn_mgr = getattr(self.persistence, "connection_manager", None)
+            if conn_mgr and hasattr(conn_mgr, "get_connection"):
+                get_conn = conn_mgr.get_connection
+
+        if callable(get_conn):
+            conn = get_conn()
+            try:
+                prev_isolation = conn.isolation_level
+                conn.isolation_level = None
+                try:
+                    conn.execute("VACUUM;")
+                finally:
+                    conn.isolation_level = prev_isolation
+            finally:
+                conn.close()
+
+    def check_db_integrity(self) -> tuple[bool, str]:
+        """Check SQLite database integrity through persistence connection manager."""
+        try:
+            conn_mgr = getattr(self.persistence, "connection_manager", None)
+            if conn_mgr and hasattr(conn_mgr, "check_integrity"):
+                ok, message = conn_mgr.check_integrity()
+                return bool(ok), str(message or "OK")
+            return True, "OK"
+        except Exception as e:
+            return False, str(e)
+
     def shutdown(self) -> None:
         """Gracefully shut down: wait for threads and close DB."""
+        self.cancel()
         deadline = time.monotonic() + _SHUTDOWN_GRACE_SECONDS
         logging.info("[APP] Завершение: ожидаю завершения записей в БД...")
         try:

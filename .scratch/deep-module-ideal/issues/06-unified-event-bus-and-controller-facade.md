@@ -4,11 +4,11 @@
 
 **Blocked by:** 04: Deep ConsolidationEngine and Shadow Pipeline Deletion, 05: Deep RschEngine and ReconciliationEngine Consolidation
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Create a single instance of `WorkerEventQueue` in `Bootstrap` and inject it into `AppController` and all domain engines.
-- [ ] Remove duplicate `WorkerEventQueue` instantiation in `BackendBridge`.
-- [ ] Eliminate UI bypasses: move `execute_vacuum` (raw SQLite `VACUUM;`) and Universal Mapper task launching behind clean methods on `AppController`.
-- [ ] Standardize background worker execution: eliminate nested thread spawning (`bridge_operations` threading.Thread calling controller's `_start_thread`); manage worker threads strictly through `AppController`'s thread pool executor.
-- [ ] Ensure cancellation (`Esc`) cleanly propagates to all running engines via cooperative `cancel_event`.
-- [ ] Verify that UI progress indicators, toasts, and logs update smoothly across all views.
+- [x] Create a single instance of `WorkerEventQueue` in `Bootstrap` and inject it into `AppController` and all domain engines.
+- [x] Remove duplicate `WorkerEventQueue` instantiation in `BackendBridge`.
+- [x] Eliminate UI bypasses: move `execute_vacuum` (raw SQLite `VACUUM;`) and Universal Mapper task launching behind clean methods on `AppController`.
+- [x] Standardize background worker execution: eliminate nested thread spawning (`bridge_operations` threading.Thread calling controller's `_start_thread`); manage worker threads strictly through `AppController`'s thread pool executor.
+- [x] Ensure cancellation (`Esc`) cleanly propagates to all running engines via cooperative `cancel_event`.
+- [x] Verify that UI progress indicators, toasts, and logs update smoothly across all views.

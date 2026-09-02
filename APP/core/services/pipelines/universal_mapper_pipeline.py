@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -35,6 +36,7 @@ class UniversalReconciliationRequest:
     tolerance: str | float = "0.00"
     output_path: Optional[Path] = None
     alias_repo: Any = None
+    cancel_event: Optional[threading.Event] = None
 
 
 @dataclass
@@ -60,6 +62,11 @@ class UniversalMapperPipeline:
 
     def execute(self, request: UniversalReconciliationRequest) -> UniversalReconciliationResult:
         try:
+            if request.cancel_event is not None and request.cancel_event.is_set():
+                return UniversalReconciliationResult(
+                    success=False,
+                    error_message="Операция отменена пользователем",
+                )
             a = request.source_a
             b = request.source_b
 
@@ -72,6 +79,11 @@ class UniversalMapperPipeline:
                 id_col=a.id_col,
                 date_col=a.date_col,
             )
+            if request.cancel_event is not None and request.cancel_event.is_set():
+                return UniversalReconciliationResult(
+                    success=False,
+                    error_message="Операция отменена пользователем",
+                )
 
             self._publish_progress(0.35, f"Чтение таблицы Б ({b.file_path.name})...")
             rows_b = read_table_as_universal_rows(

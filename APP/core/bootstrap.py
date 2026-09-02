@@ -69,9 +69,7 @@ class AppConfig(BaseModel):
 # ── Item 10: Path traversal protection ──────────────────────
 
 
-def _validate_path_safety(
-    resolved: Path, app_root: Path, allow_external: bool = False
-) -> Path:
+def _validate_path_safety(resolved: Path, app_root: Path, allow_external: bool = False) -> Path:
     """Ensure resolved path does not escape the app_root via traversal.
 
     Returns the resolved path, or raises ValueError if traversal detected.
@@ -83,18 +81,13 @@ def _validate_path_safety(
             return resolved_abs
         if allow_external:
             return resolved_abs
-        raise ValueError(
-            f"Path traversal detected: '{resolved}' escapes app root '{app_root}'"
-        )
+        raise ValueError(f"Path traversal detected: '{resolved}' escapes app root '{app_root}'")
     except OSError as os_err:
         # On OSError (e.g. network path unavailable), fall back to strict string check
         resolved_str = str(resolved).lower().rstrip("\\/")
         app_root_str = str(app_root).lower().rstrip("\\/")
         # Граница сегмента: "C:\app2\x" не должна проходить как "C:\app".
-        if not (
-            resolved_str == app_root_str
-            or resolved_str.startswith(app_root_str + os.sep)
-        ):
+        if not (resolved_str == app_root_str or resolved_str.startswith(app_root_str + os.sep)):
             raise ValueError(
                 f"Path traversal detected: '{resolved}' escapes app root '{app_root}'"
             ) from os_err
@@ -127,9 +120,7 @@ def _can_open_sqlite_path(db_path: Path, timeout: float) -> tuple[bool, str | No
             conn.close()
 
 
-def _is_stale_app_local_path(
-    path_str: str, app_root: Path, default_filename: str
-) -> bool:
+def _is_stale_app_local_path(path_str: str, app_root: Path, default_filename: str) -> bool:
     """Detect app-local paths persisted from another installation directory."""
     if not _is_effectively_absolute(path_str):
         return False
@@ -216,9 +207,7 @@ class Bootstrap:
 
         validated = model_cls().model_dump(exclude_none=True)
         extras = {
-            key: value
-            for key, value in section_raw.items()
-            if key not in model_cls.model_fields
+            key: value for key, value in section_raw.items() if key not in model_cls.model_fields
         }
 
         for key in model_cls.model_fields:
@@ -249,12 +238,8 @@ class Bootstrap:
         cfg = Bootstrap._coerce_raw_config(raw_cfg)
 
         cfg["paths"] = Bootstrap._validate_section(raw_cfg_dict, "paths", PathsConfig)
-        cfg["database"] = Bootstrap._validate_section(
-            raw_cfg_dict, "database", DatabaseConfig
-        )
-        cfg["locking"] = Bootstrap._validate_section(
-            raw_cfg_dict, "locking", LockingConfig
-        )
+        cfg["database"] = Bootstrap._validate_section(raw_cfg_dict, "database", DatabaseConfig)
+        cfg["locking"] = Bootstrap._validate_section(raw_cfg_dict, "locking", LockingConfig)
         cfg["network"] = Bootstrap._validate_section(raw_cfg_dict, "network", NetworkConfig)
 
         if not isinstance(cfg.get("sh1"), dict):
@@ -307,9 +292,7 @@ class Bootstrap:
         ):
             raw_schema_path = "db_schema.sql"
             persist_recovered_paths = True
-        schema_path = db_cfg["schema_path"] = resolve_rel(
-            raw_schema_path, "db_schema.sql"
-        )
+        schema_path = db_cfg["schema_path"] = resolve_rel(raw_schema_path, "db_schema.sql")
         db_timeout = float(db_cfg.get("timeout", 30.0))
 
         db_ok, db_error = _can_open_sqlite_path(Path(db_path), db_timeout)
@@ -384,7 +367,10 @@ class Bootstrap:
 
     @staticmethod
     def _resolve_path_config(
-        cfg: Dict[str, Any], raw_cfg: Dict[str, Any], app_root: Path, resolve_rel: Callable[..., str]
+        cfg: Dict[str, Any],
+        raw_cfg: Dict[str, Any],
+        app_root: Path,
+        resolve_rel: Callable[..., str],
     ) -> None:
         p_cfg = cfg.get("paths", {})
         raw_paths = raw_cfg.get("paths", {}) if isinstance(raw_cfg, dict) else {}
@@ -434,19 +420,29 @@ class Bootstrap:
         persistence = SQLiteManager(db_path, schema_path, cfg)
         _check_db_integrity_on_startup(persistence)
         from core.infra.customer_alias_repo import CustomerAliasRepository
+        from core.infra.event_queue import WorkerEventQueue
+
         alias_repo = CustomerAliasRepository(persistence.connection_manager)
         validator = Validator(cfg)
         logic = LogicService(persistence, cfg)
         writer = MasterWriter(cfg, config_path)
-        app_ctl = AppController(cfg_ctl, ingestion, persistence, validator, logic, writer, alias_repo=alias_repo)
+        event_queue = WorkerEventQueue()
+        app_ctl = AppController(
+            cfg_ctl,
+            ingestion,
+            persistence,
+            validator,
+            logic,
+            writer,
+            alias_repo=alias_repo,
+            event_queue=event_queue,
+        )
         return cfg_ctl, app_ctl, persistence
 
     @staticmethod
     def setup(
         app_root: Path, config_path: str
-    ) -> Tuple[
-        Optional[ConfigController], Optional[AppController], Optional[SQLiteManager]
-    ]:
+    ) -> Tuple[Optional[ConfigController], Optional[AppController], Optional[SQLiteManager]]:
         """Инициализировать все зависимости и вернуть контроллеры.
 
         Returns:

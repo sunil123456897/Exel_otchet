@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -14,18 +13,27 @@ _REPO_ROOT = _APP_DIR.parent
 if str(_APP_DIR) not in sys.path:
     sys.path.insert(0, str(_APP_DIR))
 
-from core.bootstrap import Bootstrap
 from core.app_controller import AppController
+from core.bootstrap import Bootstrap
 from core.infra.config_controller import ConfigController
 from core.infra.customer_alias_repo import CustomerAliasRepository
 from core.infra.event_queue import (
-    WorkerEventQueue,
-    PipelineProgressEvent,
     LogMessageEvent,
-    StatusChangedEvent,
     OperationCompletedEvent,
+    PipelineProgressEvent,
+    StatusChangedEvent,
+    WorkerEventQueue,
 )
+from core.infra.universal_mapper import auto_detect_columns, inspect_table_headers
 from core.infra.utils import open_path
+from ui.bridge_operations import (
+    execute_consolidation,
+    execute_network_refresh,
+    execute_reconciliation,
+    execute_rsch,
+    execute_universal_reconciliation,
+    execute_vacuum,
+)
 from ui.state import AppState
 
 logger = logging.getLogger("UIBridge")
@@ -38,10 +46,7 @@ class BackendBridge:
         self.state = state
         self.app_root = _APP_DIR
         self.config_path = self.app_root / "config.yaml"
-        self.event_queue = WorkerEventQueue()
-        self.event_queue.subscribe(self._handle_worker_event)
 
-        # Initialize Backend Core
         self.cfg_ctl: ConfigController
         self.app_ctl: AppController
         self.db: Any
@@ -49,13 +54,20 @@ class BackendBridge:
 
         self._init_backend()
 
+    @property
+    def controller(self) -> AppController:
+        return self.app_ctl
+
+    @property
+    def event_queue(self) -> WorkerEventQueue:
+        return self.app_ctl.event_queue
+
     def _handle_worker_event(self, event: Any) -> None:
         if isinstance(event, PipelineProgressEvent):
-            self.state.progress_value = event.percentage
+            pct = event.percentage * 100.0 if event.percentage <= 1.0 else event.percentage
+            self.state.update_progress(pct, file_info=event.current_file or "")
             if event.message:
                 self.state.status_message = event.message
-            if event.current_file:
-                self.state.current_file_info = event.current_file
             self.state.notify()
         elif isinstance(event, LogMessageEvent):
             self.state.append_log(f"[{event.level}] {event.message}")
@@ -67,12 +79,11 @@ class BackendBridge:
                 self.state.status_message = event.status_message
             self.state.notify()
         elif isinstance(event, OperationCompletedEvent):
-            self.state.is_busy = False
-            self.state.progress_value = 0.0
-            self.state.status_message = event.message
-            if event.output_path:
-                self.state.last_output_path = event.output_path
-            self.state.notify()
+            self.state.end_operation(
+                success=event.success,
+                message=event.message,
+                output_path=event.output_path,
+            )
 
     def _init_backend(self) -> None:
         """Bootstrap the core application dependencies."""
@@ -86,61 +97,28 @@ class BackendBridge:
             self.alias_repo = getattr(self.app_ctl, "alias_repo", None) or CustomerAliasRepository(
                 self.db
             )
-            if hasattr(self.app_ctl, "event_queue") and self.app_ctl.event_queue:
-                from core.infra.event_queue import PipelineProgressEvent
-
-                def _handle_event(ev: Any) -> None:
-                    if isinstance(ev, PipelineProgressEvent):
-                        self.state.update_progress(ev.percentage)
-
-                self.app_ctl.event_queue.subscribe(_handle_event)
+            if hasattr(self.app_ctl, "cancel_event"):
+                self.state.cancel_event = self.app_ctl.cancel_event
+            self.app_ctl.event_queue.subscribe(self._handle_worker_event)
             self.refresh_network_and_employees()
         except Exception as e:
             logger.critical("Failed to bootstrap backend: %s", e, exc_info=True)
             self.state.show_toast(f"Ошибка инициализации ядра: {e}", "error")
 
+    def request_cancel(self) -> None:
+        """Signal cooperative cancellation to controller and UI state."""
+        if hasattr(self, "app_ctl") and self.app_ctl:
+            self.app_ctl.cancel()
+        self.state.request_cancel()
+
     def refresh_network_and_employees(self) -> None:
         """Scan network drives, run pre-flight diagnostics, and discover employee files."""
-
-        def _task() -> None:
-            try:
-                drive_letters = self.cfg_ctl.config.get("network", {}).get(
-                    "drive_letters", ["Q", "Z"]
-                )
-                from core.infra.preflight_diagnostics import PreFlightHealthChecker, HealthStatus
-
-                template_path = Path(
-                    self.cfg_ctl.config.get("paths", {}).get("master_file", "Master_Report.xlsx")
-                )
-                if not template_path.is_absolute():
-                    template_path = self.app_root.parent / template_path
-
-                checker = PreFlightHealthChecker(
-                    db_manager=self.db,
-                    template_path=template_path,
-                    network_drives=drive_letters,
-                    timeout_seconds=2.5,
-                )
-                report = checker.run_diagnostics()
-                self.state.preflight_report = report
-
-                drive_status = {}
-                for d, comp in report.network_drives.items():
-                    drive_status[d] = comp.status == HealthStatus.OK
-                self.state.network_drive_status = drive_status
-
-                # Load employee map from discovery service
-                emp_map = self.app_ctl._get_employees_map(allow_network_scan=False)
-                self.state.employees_map = emp_map
-                self.state.notify()
-            except Exception as e:
-                logger.error("Error refreshing employees/drives/diagnostics: %s", e)
-
-        threading.Thread(target=_task, daemon=True).start()
-
-    # ──────────────────────────────────────────────────────────
-    # 1. Consolidation (Master Report / Curators)
-    # ──────────────────────────────────────────────────────────
+        self.app_ctl.submit_task(
+            execute_network_refresh,
+            self,
+            self.state,
+            self.app_root,
+        )
 
     def run_consolidation(self) -> None:
         """Run consolidation for single day or period."""
@@ -155,49 +133,7 @@ class BackendBridge:
         }.get(self.state.selected_curator, "Консолидация")
 
         self.state.start_operation(f"Консолидация ({curator_title})")
-
-        def _on_progress(pct: float) -> None:
-            self.state.update_progress(pct)
-
-        def _on_current_file(filename: str, idx: int, total: int) -> None:
-            self.state.update_progress(
-                self.state.progress_value * 100,
-                file_info=f"Файл {idx}/{total}: {filename}",
-            )
-
-        def _on_complete(success: bool, msg: str, output_path: Optional[Path]) -> None:
-            self.state.end_operation(success, msg, output_path)
-
-        def _worker() -> None:
-            try:
-                if self.state.period_mode:
-                    self.app_ctl.run_consolidation_month(
-                        start_date=self.state.start_date,
-                        end_date=self.state.end_date,
-                        on_progress=_on_progress,
-                        on_complete=_on_complete,
-                        curator=curator,
-                        cancel_event=self.state.cancel_event,
-                        on_current_file=_on_current_file,
-                    )
-                else:
-                    self.app_ctl.run_consolidation(
-                        selected_date=self.state.target_date,
-                        on_progress=_on_progress,
-                        on_complete=_on_complete,
-                        curator=curator,
-                        cancel_event=self.state.cancel_event,
-                        on_current_file=_on_current_file,
-                    )
-            except Exception as e:
-                logger.exception("Consolidation worker error: %s", e)
-                self.state.end_operation(False, f"Ошибка консолидации: {e}")
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    # ──────────────────────────────────────────────────────────
-    # 2. RSCH (Bank accounts control report)
-    # ──────────────────────────────────────────────────────────
+        execute_consolidation(self, self.state, curator)
 
     def run_rsch(self, sources: List[Path], output_dir: Optional[Path] = None) -> None:
         """Build RSCH report from source workbooks."""
@@ -209,36 +145,11 @@ class BackendBridge:
             return
 
         self.state.start_operation("Сборка отчета РСЧ")
-
         out_path = (
             output_dir or self.app_root / "output"
         ) / f"РСЧ_{self.state.target_date.strftime('%d.%m.%Y')}.xlsx"
 
-        def _on_progress(pct: float) -> None:
-            self.state.update_progress(pct)
-
-        def _on_complete(success: bool, msg: str, output_path: Optional[Path]) -> None:
-            self.state.end_operation(success, msg, output_path)
-
-        def _worker() -> None:
-            try:
-                self.app_ctl.run_rsch_report(
-                    source_paths=sources,
-                    output_path=out_path,
-                    selected_date=self.state.target_date,
-                    on_complete=_on_complete,
-                    cancel_event=self.state.cancel_event,
-                    on_progress=_on_progress,
-                )
-            except Exception as e:
-                logger.exception("RSCH worker error: %s", e)
-                self.state.end_operation(False, f"Ошибка РСЧ: {e}")
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    # ──────────────────────────────────────────────────────────
-    # 3. Reconciliation (Сверка)
-    # ──────────────────────────────────────────────────────────
+        execute_rsch(self, self.state, sources, out_path)
 
     def run_reconciliation(
         self, master_paths: Dict[str, Path], rsch_path: Path, output_path: Path
@@ -248,29 +159,7 @@ class BackendBridge:
             return
 
         self.state.start_operation("Сверка Master vs РСЧ")
-
-        def _on_complete(success: bool, msg: str, out_p: Optional[Path]) -> None:
-            self.state.end_operation(success, msg, out_p)
-
-        def _worker() -> None:
-            try:
-                self.app_ctl.run_reconciliation_report(
-                    master_paths=master_paths,
-                    rsch_path=rsch_path,
-                    output_path=output_path,
-                    selected_date=self.state.target_date,
-                    on_complete=_on_complete,
-                    cancel_event=self.state.cancel_event,
-                )
-            except Exception as e:
-                logger.exception("Reconciliation worker error: %s", e)
-                self.state.end_operation(False, f"Ошибка сверки: {e}")
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    # ──────────────────────────────────────────────────────────
-    # 4. Customer Aliases CRUD
-    # ──────────────────────────────────────────────────────────
+        execute_reconciliation(self, self.state, master_paths, rsch_path, output_path)
 
     def get_all_aliases(self) -> List[Dict[str, Any]]:
         """Fetch all customer aliases from SQLite."""
@@ -338,24 +227,17 @@ class BackendBridge:
             self.state.show_toast(f"Ошибка удаления: {e}", "error")
             return False
 
-    # ──────────────────────────────────────────────────────────
-    # 5. Configuration Management (Encapsulated)
-    # ──────────────────────────────────────────────────────────
-
     def get_paths_config(self) -> Dict[str, Any]:
-        """Retrieve paths section from configuration."""
         if hasattr(self, "cfg_ctl") and self.cfg_ctl and hasattr(self.cfg_ctl, "config"):
             return dict(self.cfg_ctl.config.get("paths", {}))
         return {}
 
     def get_network_config(self) -> Dict[str, Any]:
-        """Retrieve network section from configuration."""
         if hasattr(self, "cfg_ctl") and self.cfg_ctl and hasattr(self.cfg_ctl, "config"):
             return dict(self.cfg_ctl.config.get("network", {}))
         return {}
 
     def get_backup_config(self) -> Dict[str, Any]:
-        """Retrieve backup section from configuration."""
         if hasattr(self, "cfg_ctl") and self.cfg_ctl and hasattr(self.cfg_ctl, "config"):
             return dict(self.cfg_ctl.config.get("backup", {}))
         return {}
@@ -367,7 +249,6 @@ class BackendBridge:
         backup_keep: Optional[int] = None,
         drive_letters: Optional[List[str]] = None,
     ) -> bool:
-        """Atomically update application configuration settings."""
         try:
             if not hasattr(self, "cfg_ctl") or not self.cfg_ctl:
                 return False
@@ -389,12 +270,7 @@ class BackendBridge:
             logger.error("Error saving app settings: %s", e)
             return False
 
-    # ──────────────────────────────────────────────────────────
-    # 6. Employees Management (YAML)
-    # ──────────────────────────────────────────────────────────
-
     def add_employee_with_file(self, emp_name: str, file_path: str = "") -> bool:
-        """Add or update employee and optional file path in employees.yaml."""
         try:
             emp_name = emp_name.strip()
             if not emp_name:
@@ -413,7 +289,6 @@ class BackendBridge:
             return False
 
     def delete_employee(self, emp_name: str) -> bool:
-        """Remove employee from employees.yaml."""
         try:
             if hasattr(self, "cfg_ctl") and self.cfg_ctl:
                 self.cfg_ctl.delete_employee(emp_name)
@@ -425,46 +300,19 @@ class BackendBridge:
             self.state.show_toast(f"Ошибка удаления сотрудника: {e}", "error")
             return False
 
-    # ──────────────────────────────────────────────────────────
-    # 6. Diagnostics & DB Maintenance
-    # ──────────────────────────────────────────────────────────
-
     def get_integrity_warning(self) -> Optional[str]:
-        """Return integrity warning surfaced during bootstrap if any."""
         return getattr(Bootstrap, "_integrity_warning", None)
 
     def check_db_integrity(self) -> tuple[bool, str]:
         try:
-            conn_mgr = getattr(self.app_ctl.persistence, "connection_manager", None)
-            if conn_mgr:
-                ok, message = conn_mgr.check_integrity()
-                return bool(ok), str(message)
-            return True, "OK"
+            return self.app_ctl.check_db_integrity()
         except Exception as e:
             return False, str(e)
 
     def vacuum_db(self) -> None:
-        """Run SQLite vacuum and purge old sessions."""
-
-        def _task() -> None:
-            self.state.start_operation("Оптимизация базы данных")
-            try:
-                if hasattr(self.app_ctl.persistence, "purge_old_sessions"):
-                    self.app_ctl.persistence.purge_old_sessions(max_age_days=14)
-                conn = self.db.get_connection()
-                try:
-                    conn.execute("VACUUM;")
-                    conn.commit()
-                finally:
-                    conn.close()
-                self.state.end_operation(True, "База данных успешно оптимизирована")
-            except Exception as e:
-                self.state.end_operation(False, f"Ошибка оптимизации: {e}")
-
-        threading.Thread(target=_task, daemon=True).start()
+        self.app_ctl.submit_task(execute_vacuum, self, self.state)
 
     def export_diagnostic_package(self) -> Optional[Path]:
-        """Build support diagnostic ZIP package (sanitized, no PII)."""
         try:
             import datetime as _dt_diag
             from tools.diagnostic_package import build_diagnostic_package
@@ -482,14 +330,12 @@ class BackendBridge:
             return None
 
     def open_file(self, path: Path | str) -> None:
-        """Open generated Excel file in default Windows app."""
         try:
             open_path(str(path))
         except Exception as e:
             self.state.show_toast(f"Не удалось открыть файл: {e}", "error")
 
     def open_folder(self, path: Path | str) -> None:
-        """Reveal file or folder in Windows Explorer."""
         try:
             p = Path(path).resolve()
             if p.is_file():
@@ -500,7 +346,6 @@ class BackendBridge:
             self.state.show_toast(f"Не удалось открыть папку: {e}", "error")
 
     def get_suggested_reconciliation_files(self) -> tuple[Optional[Path], Optional[Path]]:
-        """Find the most recently generated Master and RSCH reports."""
         from core.infra.path_resolver import find_suggested_reconciliation_files
 
         search_dirs = [self.app_root / "output", _REPO_ROOT / "output", self.app_root, _REPO_ROOT]
@@ -509,68 +354,38 @@ class BackendBridge:
     def inspect_universal_file(
         self, file_path: Path, sheet_name: Optional[str] = None
     ) -> tuple[list[str], list[str], dict[str, Optional[str]]]:
-        """Inspect sheets and columns of any arbitrary Excel/CSV table."""
-        from core.infra.universal_mapper import inspect_table_headers, auto_detect_columns
-
         sheets, headers, _ = inspect_table_headers(file_path, sheet_name)
         auto_mapped = auto_detect_columns(headers)
         return sheets, headers, auto_mapped
 
     def run_universal_reconciliation_task(
         self,
-        source_a: Any,  # TableSourceSpec
-        source_b: Any,  # TableSourceSpec
+        source_a: Any,
+        source_b: Any,
         tolerance: str | float = "0.00",
         output_path: Optional[Path] = None,
     ) -> None:
-        """Run universal two-table reconciliation asynchronously in a background thread."""
         if self.state.is_busy:
             self.state.show_toast("Операция уже выполняется", "warning")
             return
 
         self.state.start_operation("Универсальная сверка таблиц")
+        import datetime as _dt_u
 
-        def _task() -> None:
-            try:
-                import datetime as _dt_u
-                from core.services.pipelines import (
-                    UniversalMapperPipeline,
-                    UniversalReconciliationRequest,
-                )
+        ts = _dt_u.datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_p = output_path or (self.app_root / "output" / f"Универсальная_Сверка_{ts}.xlsx")
 
-                ts = _dt_u.datetime.now().strftime("%Y%m%d_%H%M%S")
-                out_p = output_path or (
-                    self.app_root / "output" / f"Универсальная_Сверка_{ts}.xlsx"
-                )
-
-                pipeline = UniversalMapperPipeline(event_queue=self.event_queue)
-                req = UniversalReconciliationRequest(
-                    source_a=source_a,
-                    source_b=source_b,
-                    tolerance=tolerance,
-                    output_path=out_p,
-                    alias_repo=self.alias_repo,
-                )
-
-                res = pipeline.execute(req)
-
-                if res.success and res.summary:
-                    self.state.universal_last_result = res.summary
-                    msg = (
-                        f"Сверка завершена! Сопоставлено: {res.summary.total_matched} из "
-                        f"{res.summary.total_rows_a + res.summary.total_rows_b} ({res.summary.match_rate_percent}%)"
-                    )
-                    self.state.end_operation(True, msg, out_p)
-                else:
-                    self.state.end_operation(False, f"Ошибка сверки: {res.error_message}")
-            except Exception as err:
-                logger.error("Universal reconciliation failed: %s", err, exc_info=True)
-                self.state.end_operation(False, f"Ошибка универсальной сверки: {err}")
-
-        threading.Thread(target=_task, daemon=True).start()
+        self.app_ctl.submit_task(
+            execute_universal_reconciliation,
+            self,
+            self.state,
+            source_a,
+            source_b,
+            tolerance,
+            out_p,
+        )
 
     def shutdown(self) -> None:
-        """Gracefully shut down backend services and close database."""
         try:
             if hasattr(self, "app_ctl") and self.app_ctl:
                 self.app_ctl.shutdown()
