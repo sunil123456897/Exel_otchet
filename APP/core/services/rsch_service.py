@@ -24,6 +24,9 @@ from core.infra.rsch import build_rsch_report
 from core.infra.utils import path_exists_with_timeout
 
 
+from core.services.rsch_engine import RschEngine, RschRequest
+
+
 class RschService:
     """Builds RSЧ control workbooks from source Excel files.
 
@@ -37,9 +40,11 @@ class RschService:
         self,
         start_thread_fn: Callable[[Callable[[], None]], None],
         get_drive_letters_fn: Callable[[], tuple[str, ...]],
+        engine: Optional[RschEngine] = None,
     ) -> None:
         self._start_thread = start_thread_fn
         self._get_drive_letters = get_drive_letters_fn
+        self._engine = engine or RschEngine()
 
     def run_rsch_report(
         self,
@@ -68,35 +73,33 @@ class RschService:
                 else:
                     normalized_sources = [Path(p) for p in source_paths]
 
-                issues: List[str] = []
-
-                written_rows = build_rsch_report(
-                    normalized_sources,
-                    output_path,
-                    target_date=target_date,
-                    issues_sink=issues,
-                    drive_letters=self._get_drive_letters(),
+                target_str = (
+                    target_date.strftime("%d.%m.%Y")
+                    if hasattr(target_date, "strftime")
+                    else str(target_date)
+                )
+                req = RschRequest(
+                    target_date=target_str,
+                    period_mode="day",
+                    output_path=output_path,
+                    source_paths=normalized_sources,
+                )
+                res = self._engine.process_statements(
+                    req,
+                    cancel_event=cancel_event,
                     on_progress=on_progress,
                     on_current_file=on_current_file,
                 )
-                if written_rows == 0:
-                    raise ValueError("РСЧ: нет строк за выбранную дату")
+                if not res.success:
+                    if _is_cancelled(cancel_event):
+                        _cancel_message(on_complete, output_path)
+                        return
+                    raise ValueError(res.error or "РСЧ: нет строк за выбранную дату")
 
-                if issues:
-                    msg = (
-                        f"РСЧ отчет собран: {written_rows} строк из {len(normalized_sources)} файлов. "
-                        f"Есть проблемы с листами: {build_issue_preview(issues)}"
-                    )
-                else:
-                    msg = (
-                        f"РСЧ отчет собран: {written_rows} строк из {len(normalized_sources)} файлов"
-                    )
-
-                on_complete(
-                    True,
-                    msg,
-                    output_path,
+                msg = (
+                    f"РСЧ отчет собран: {res.total_rows} строк из {len(normalized_sources)} файлов"
                 )
+                on_complete(True, msg, res.output_path or output_path)
             except Exception as e:
                 logging.exception("RSC build error: %s", e)
                 on_complete(False, f"Ошибка сборки РСЧ: {e}", None)
@@ -130,32 +133,34 @@ class RschService:
                 else:
                     normalized_sources = [Path(p) for p in source_paths]
 
-                issues: List[str] = []
-                written_rows = build_rsch_report(
-                    normalized_sources,
-                    output_path,
-                    start_date=start,
-                    end_date=end,
-                    issues_sink=issues,
-                    drive_letters=self._get_drive_letters(),
+                start_str = start.strftime("%d.%m.%Y") if hasattr(start, "strftime") else str(start)
+                end_str = end.strftime("%d.%m.%Y") if hasattr(end, "strftime") else str(end)
+
+                req = RschRequest(
+                    target_date=start_str,
+                    period_mode="period",
+                    start_date=start_str,
+                    end_date=end_str,
+                    output_path=output_path,
+                    source_paths=normalized_sources,
+                )
+                res = self._engine.process_statements(
+                    req,
+                    cancel_event=cancel_event,
                     on_progress=on_progress,
                     on_current_file=on_current_file,
                 )
-                if written_rows == 0:
-                    raise ValueError("РСЧ: нет строк за выбранный период")
+                if not res.success:
+                    if _is_cancelled(cancel_event):
+                        _cancel_message(on_complete, output_path)
+                        return
+                    raise ValueError(res.error or "РСЧ: нет строк за выбранный период")
 
-                if issues:
-                    msg = (
-                        f"РСЧ отчет за период собран: {written_rows} строк из {len(normalized_sources)} файлов. "
-                        f"Есть проблемы с листами: {build_issue_preview(issues)}"
-                    )
-                else:
-                    msg = (
-                        f"РСЧ отчет за период собран: {written_rows} строк из "
-                        f"{len(normalized_sources)} файлов"
-                    )
-
-                on_complete(True, msg, output_path)
+                msg = (
+                    f"РСЧ отчет за период собран: {res.total_rows} строк из "
+                    f"{len(normalized_sources)} файлов"
+                )
+                on_complete(True, msg, res.output_path or output_path)
             except Exception as e:
                 logging.exception("RSC period build error: %s", e)
                 on_complete(False, f"Ошибка сборки РСЧ за период: {e}", None)
@@ -203,15 +208,17 @@ class RschService:
                         _cancel_message(on_complete, *written_outputs)
                         return
                     output_path = output_dir_path / f"РСЧ_отчет_{current.strftime('%d.%m.%Y')}.xlsx"
-                    written_rows = build_rsch_report(
-                        normalized_sources,
-                        output_path,
-                        target_date=current,
-                        issues_sink=issues,
-                        drive_letters=self._get_drive_letters(),
+                    res = self._engine.process_statements(
+                        RschRequest(
+                            target_date=current.strftime("%d.%m.%Y"),
+                            period_mode="day",
+                            output_path=output_path,
+                            source_paths=normalized_sources,
+                        ),
+                        cancel_event=cancel_event,
                     )
-                    if written_rows:
-                        total_rows += written_rows
+                    if res.success and res.total_rows:
+                        total_rows += res.total_rows
                         files_written += 1
                         written_outputs.append(output_path)
                     current += timedelta(days=1)
@@ -226,8 +233,7 @@ class RschService:
                     )
                 else:
                     msg = (
-                        f"РСЧ отчеты за период собраны: {files_written} файлов, "
-                        f"{total_rows} строк"
+                        f"РСЧ отчеты за период собраны: {files_written} файлов, {total_rows} строк"
                     )
 
                 on_complete(True, msg, output_dir_path)
@@ -261,9 +267,7 @@ class RschService:
                 normalized_outputs = [Path(p) for p in output_paths]
                 if len(normalized_sources) != len(normalized_outputs):
                     raise ValueError("Sources and outputs count mismatch")
-                if len({str(path) for path in normalized_outputs}) != len(
-                    normalized_outputs
-                ):
+                if len({str(path) for path in normalized_outputs}) != len(normalized_outputs):
                     raise ValueError("Duplicate output paths")
 
                 total_rows = 0
@@ -291,9 +295,7 @@ class RschService:
                         _mark_partial(out)
                         partial_files.append(out)
 
-                output_dir = (
-                    normalized_outputs[0].parent if normalized_outputs else None
-                )
+                output_dir = normalized_outputs[0].parent if normalized_outputs else None
                 if total_rows == 0:
                     raise ValueError("РСЧ: нет строк за выбранную дату")
 
@@ -304,8 +306,7 @@ class RschService:
                     )
                 else:
                     msg = (
-                        f"РСЧ отчеты собраны: {len(normalized_outputs)} файлов, "
-                        f"{total_rows} строк"
+                        f"РСЧ отчеты собраны: {len(normalized_outputs)} файлов, {total_rows} строк"
                     )
                 if partial_files:
                     msg += (

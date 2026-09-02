@@ -7,7 +7,7 @@ import enum
 import logging
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from core.domain.amount_soft import to_decimal_soft
 from core.domain.matching import (
@@ -61,6 +61,9 @@ def _token_sort_ratio(text_a: str, text_b: str) -> float:
     return difflib.SequenceMatcher(None, tokens_a, tokens_b).ratio() * 100.0
 
 
+from core.services.reconciliation_engine import ReconciliationEngine
+
+
 class ReconciliationPipeline:
     """Orchestrates 3-tier cascade matching: Exact -> Alias -> Fuzzy (>=85%)."""
 
@@ -69,10 +72,15 @@ class ReconciliationPipeline:
         alias_repo: Optional[CustomerAliasRepository] = None,
         event_queue: Optional[WorkerEventQueue] = None,
         fuzzy_threshold: float = 85.0,
+        engine: Optional[ReconciliationEngine] = None,
     ) -> None:
         self.alias_repo = alias_repo
         self.event_queue = event_queue
         self.fuzzy_threshold = fuzzy_threshold
+        self.engine = engine or ReconciliationEngine(
+            alias_resolver=alias_repo,
+            event_queue=event_queue,
+        )
 
     def match_entries(
         self,
@@ -256,83 +264,4 @@ class ReconciliationPipeline:
             unmapped_count=unmapped_count,
             items=items,
             audit_entries=audit_entries,
-        )
-
-    def _match_single_entry(
-        self,
-        entry_id: Any,
-        raw_customer: str,
-        norm_customer: str,
-        rsch_amt: Decimal,
-        master_map: Dict[str, Dict[str, Any]],
-        alias_map: Dict[str, Tuple[str, Optional[str]]],
-    ) -> ReconciliationItem:
-        if not norm_customer:
-            return ReconciliationItem(
-                rsch_id=entry_id,
-                rsch_customer=raw_customer,
-                rsch_amount=rsch_amt,
-                status=ReconciliationMatchStatus.UNMAPPED,
-                details="Empty customer name",
-            )
-
-        # ── Tier 1: Exact Normalized Match ────────────────────────────
-        if norm_customer in master_map:
-            m = master_map[norm_customer]
-            return ReconciliationItem(
-                rsch_id=entry_id,
-                rsch_customer=raw_customer,
-                rsch_amount=rsch_amt,
-                status=ReconciliationMatchStatus.EXACT,
-                matched_customer=m.get("customer"),
-                matched_curator=m.get("curator"),
-                score=100.0,
-                details="Exact normalized match",
-            )
-
-        # ── Tier 2: Customer Alias Match ──────────────────────────────
-        if norm_customer in alias_map:
-            canonical_name, curator = alias_map[norm_customer]
-            return ReconciliationItem(
-                rsch_id=entry_id,
-                rsch_customer=raw_customer,
-                rsch_amount=rsch_amt,
-                status=ReconciliationMatchStatus.ALIAS,
-                matched_customer=canonical_name,
-                matched_curator=curator,
-                score=100.0,
-                details="Matched via Customer Alias dictionary",
-            )
-
-        # ── Tier 3: Fuzzy Token Sort Match (>= 85%) ───────────────────
-        best_score = 0.0
-        best_match = None
-        for m_norm, m_record in master_map.items():
-            score = _token_sort_ratio(norm_customer, m_norm)
-            if score > best_score:
-                best_score = score
-                best_match = m_record
-
-        if best_match and best_score >= self.fuzzy_threshold:
-            return ReconciliationItem(
-                rsch_id=entry_id,
-                rsch_customer=raw_customer,
-                rsch_amount=rsch_amt,
-                status=ReconciliationMatchStatus.FUZZY,
-                matched_customer=best_match.get("customer"),
-                matched_curator=best_match.get("curator"),
-                score=best_score,
-                details=f"Fuzzy token sort match ({best_score:.1f}%)",
-            )
-
-        # ── Below Threshold: Unmapped ─────────────────────────────────
-        return ReconciliationItem(
-            rsch_id=entry_id,
-            rsch_customer=raw_customer,
-            rsch_amount=rsch_amt,
-            status=ReconciliationMatchStatus.UNMAPPED,
-            matched_customer=None,
-            matched_curator=None,
-            score=best_score,
-            details="No match found above threshold",
         )

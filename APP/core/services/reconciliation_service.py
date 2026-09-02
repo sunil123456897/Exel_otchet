@@ -16,7 +16,12 @@ from typing import Any, Callable, Dict, Optional
 
 from core.app.cancellation import cancel_message as _cancel_message
 from core.app.cancellation import is_cancelled as _is_cancelled
-from core.infra.reconciliation import build_combined_reconciliation_report
+
+
+from core.services.reconciliation_engine import (
+    ReconciliationEngine,
+    ReconciliationRequest,
+)
 
 
 class ReconciliationService:
@@ -27,10 +32,12 @@ class ReconciliationService:
         start_thread_fn: Callable[[Callable[[], None]], None],
         get_drive_letters_fn: Callable[[], tuple[str, ...]],
         alias_repo: Optional[Any] = None,
+        engine: Optional[ReconciliationEngine] = None,
     ) -> None:
         self._start_thread = start_thread_fn
         self._get_drive_letters = get_drive_letters_fn
         self._alias_repo = alias_repo
+        self._engine = engine or ReconciliationEngine(alias_resolver=alias_repo)
 
     def run_reconciliation_report(
         self,
@@ -51,21 +58,29 @@ class ReconciliationService:
                 target_date = (
                     selected_date.date() if hasattr(selected_date, "date") else selected_date
                 )
-                counts = build_combined_reconciliation_report(
-                    {label: Path(path) for label, path in master_paths.items()},
-                    Path(rsch_path),
-                    Path(output_path),
-                    target_date=target_date,
-                    drive_letters=self._get_drive_letters(),
-                    alias_repo=self._alias_repo,
+                date_str = (
+                    target_date.strftime("%d.%m.%Y")
+                    if hasattr(target_date, "strftime")
+                    else str(target_date)
                 )
+                req = ReconciliationRequest(
+                    master_files={label: Path(path) for label, path in master_paths.items()},
+                    rsch_file=Path(rsch_path),
+                    output_path=Path(output_path),
+                    start_date=date_str,
+                )
+                res = self._engine.reconcile(req, cancel_event=cancel_event)
+                if not res.success:
+                    if _is_cancelled(cancel_event):
+                        _cancel_message(on_complete, output_path)
+                        return
+                    raise ValueError(res.error or "Ошибка сверки отчетов")
                 msg = (
-                    "Отчет расхождений собран: "
-                    f"Общий {counts.get('Общий', 0)}, "
-                    f"Борис {counts.get('Борис', 0)}, "
-                    f"Иван {counts.get('Иван', 0)} строк."
+                    f"Отчет расхождений собран: "
+                    f"{res.matched_count} совпадений, "
+                    f"{res.discrepancy_count} расхождений."
                 )
-                on_complete(True, msg, Path(output_path))
+                on_complete(True, msg, res.output_path or Path(output_path))
             except Exception as e:
                 logging.exception("Reconciliation report error: %s", e)
                 on_complete(False, f"Ошибка сверки отчетов: {e}", None)

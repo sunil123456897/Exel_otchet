@@ -36,7 +36,17 @@ from core.services.pipelines import (
     SafeExportPipeline,
 )
 from core.app.cancellation import cancel_message as _cancel_message, is_cancelled as _is_cancelled
+from core.services.reconciliation_engine import (
+    ReconciliationEngine,
+    ReconciliationRequest,
+    ReconciliationResult,
+)
 from core.services.reconciliation_service import ReconciliationService
+from core.services.rsch_engine import (
+    RschEngine,
+    RschRequest,
+    RschResult,
+)
 from core.services.rsch_service import RschService
 
 __all__ = ["AppController", "_cancel_message", "_is_cancelled"]
@@ -83,10 +93,25 @@ class AppController:
             event_queue=self.event_queue,
             engine=self.consolidation_engine,
         )
-        self.rsch_pipeline = RschIngestionPipeline(event_queue=self.event_queue)
+        self.rsch_engine = RschEngine(
+            persistence=self.persistence,
+            discovery=self.discovery,
+            excel_writer=self.writer,
+            event_queue=self.event_queue,
+        )
+        self.reconciliation_engine = ReconciliationEngine(
+            alias_resolver=self.alias_repo,
+            excel_writer=self.writer,
+            event_queue=self.event_queue,
+        )
+        self.rsch_pipeline = RschIngestionPipeline(
+            event_queue=self.event_queue,
+            engine=self.rsch_engine,
+        )
         self.reconciliation_pipeline = ReconciliationPipeline(
             alias_repo=self.alias_repo,
             event_queue=self.event_queue,
+            engine=self.reconciliation_engine,
         )
         self.export_pipeline = SafeExportPipeline()
         self._max_workers = resolve_max_workers(getattr(config_controller, "config", None))
@@ -113,11 +138,13 @@ class AppController:
         self._rsch = RschService(
             start_thread_fn=self._start_thread,
             get_drive_letters_fn=build_drive_letters_fn(self.config_controller),
+            engine=self.rsch_engine,
         )
         self._reconciliation = ReconciliationService(
             start_thread_fn=self._start_thread,
             get_drive_letters_fn=build_drive_letters_fn(self.config_controller),
             alias_repo=self.alias_repo,
+            engine=self.reconciliation_engine,
         )
 
         self._purge_old_sessions_on_startup()
@@ -421,6 +448,8 @@ class AppController:
                 selected_date,
                 on_complete,
                 cancel_event,
+                rsch_engine=self.rsch_engine,
+                recon_engine=self.reconciliation_engine,
             )
 
         self._start_thread(task)
@@ -509,6 +538,52 @@ class AppController:
         self._rsch.run_rsch_report_batch(
             source_paths, output_paths, selected_date, on_complete, cancel_event
         )
+
+    def run_rsch_consolidation(
+        self,
+        target_date: str,
+        source_paths: Optional[Sequence[Path]] = None,
+        output_path: Optional[Path] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> RschResult:
+        """Run RSCH bank statement consolidation through deep RschEngine."""
+        req = RschRequest(
+            target_date=target_date,
+            source_paths=source_paths,
+            output_path=output_path,
+        )
+        return self.rsch_engine.process_statements(req, cancel_event=cancel_event)
+
+    def run_rsch(
+        self,
+        target_date: str,
+        source_paths: Optional[Sequence[Path]] = None,
+        output_path: Optional[Path] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> RschResult:
+        """Convenience alias for run_rsch_consolidation."""
+        return self.run_rsch_consolidation(
+            target_date=target_date,
+            source_paths=source_paths,
+            output_path=output_path,
+            cancel_event=cancel_event,
+        )
+
+    def run_reconciliation(
+        self,
+        request: ReconciliationRequest,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> ReconciliationResult:
+        """Run discrepancy reconciliation through deep ReconciliationEngine."""
+        return self.reconciliation_engine.reconcile(request, cancel_event=cancel_event)
+
+    def run_auto_reconciliation(
+        self,
+        request: ReconciliationRequest,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> ReconciliationResult:
+        """Convenience alias for run_reconciliation."""
+        return self.run_reconciliation(request, cancel_event=cancel_event)
 
     def shutdown(self) -> None:
         """Gracefully shut down: wait for threads and close DB."""
