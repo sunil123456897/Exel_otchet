@@ -21,6 +21,16 @@ from core.domain.utils_helpers import (
     to_decimal_percent as to_decimal_percent,
 )
 from core.domain.data_schemas import FinancialRowSchema as FinancialRowSchema
+from core.domain.matching import (
+    AliasRepositoryProtocol as AliasRepositoryProtocol,
+    AliasResolverType as AliasResolverType,
+    CascadeMatchResult as CascadeMatchResult,
+    CascadeMatchSummary as CascadeMatchSummary,
+    MatchCandidate as MatchCandidate,
+    MatchingCascadeEngine as MatchingCascadeEngine,
+    MatchingOptions as MatchingOptions,
+    MatchResultItem as MatchResultItem,
+)
 
 # NOTE: ``LogicService`` / ``Validator`` are intentionally NOT re-exported
 # here. Doing so made ``core.domain`` import ``logic_service`` at package

@@ -30,9 +30,9 @@ def build_diagnostics_view(
         calamine_ver = "Отсутствует"
 
     try:
-        import openpyxl
+        import importlib.metadata
 
-        openpyxl_ver = getattr(openpyxl, "__version__", "3.1.5")
+        openpyxl_ver = importlib.metadata.version("openpyxl")
     except Exception:
         openpyxl_ver = "Отсутствует"
 

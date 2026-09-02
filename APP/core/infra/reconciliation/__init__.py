@@ -19,6 +19,11 @@ from ._build import (
     build_reconciliation_report,
     build_combined_reconciliation_report,
 )
+from ._cascade_adapter import (
+    master_rows_to_candidates,
+    reconcile_rows_via_cascade,
+    rsch_rows_to_candidates,
+)
 
 __all__ = [
     "MasterReconciliationRow",
@@ -27,4 +32,7 @@ __all__ = [
     "_row_id",
     "build_reconciliation_report",
     "build_combined_reconciliation_report",
+    "master_rows_to_candidates",
+    "rsch_rows_to_candidates",
+    "reconcile_rows_via_cascade",
 ]
