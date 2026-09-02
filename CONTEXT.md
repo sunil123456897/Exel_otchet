@@ -79,3 +79,38 @@ _Avoid_: Error handler, crash logger
 **Golden Verification Gate**:
 The automated regression validation suite comparing generated Excel artifacts cell-by-cell against verified baselines.
 _Avoid_: Manual QA, eyeball check
+
+## Architecture (v6.0 Deep-Module Transformation)
+
+### Core Deep Modules
+1. **Canonical Normalization Engine** (`APP/core/domain/normalization.py`):
+   - Single canonical decimal parser (`parse_decimal`) handling currencies, scientific notation, European comma/dot decimals, and negative parentheses.
+   - Canonical token normalizer (`normalize_token_stream`, `normalize_canonical_text`) providing deterministic text normalization across Russian legal forms.
+
+2. **Typed Domain Records** (`APP/core/domain/records.py`):
+   - Strongly typed, immutable frozen dataclasses (`ConsolidatedFinancialRecord`, `RschStatementRecord`, `ReconciliationMatchItem`) replacing untyped tuples and dictionaries.
+
+3. **Unified 4-Tier Matching Cascade Engine** (`APP/core/domain/matching.py`):
+   - Tier 1: Exact normalized canonical name + exact amount.
+   - Tier 2: Customer alias match via persistent resolver + exact amount.
+   - Tier 3: High-confidence fuzzy match (Token Sort Ratio & Bigram Jaccard) within configurable monetary tolerance.
+   - Tier 4: Unmapped fallback with structured reason and automated data loss auditing.
+
+4. **Deep ExcelReportWriter Encapsulation** (`APP/core/infra/excel/`):
+   - Complete encapsulation of `openpyxl` workbook manipulation, cell coordinate arithmetic, Swiss Financial styling, and formula injection protection behind declarative sheet specifications (`ReportSheetSpec`, `ReportCell`).
+   - Atomic replace via PID-stamped temporary files, versioned backups in `backups/excel_outputs/`, and automated timestamped fallback on Excel file lock collisions.
+
+5. **Deep Service Engines** (`APP/core/services/`):
+   - `ConsolidationEngine`: Encapsulates curator file discovery, Calamine ingestion, domain rules, and atomic export.
+   - `RschEngine`: Encapsulates RSCH bank statement parsing, date/account normalization, balance aggregation, and atomic export.
+   - `ReconciliationEngine`: Encapsulates cross-matching attribution via `MatchingCascadeEngine` and structured report generation.
+
+6. **Unified Event Bus & Controller Facade** (`APP/core/bootstrap.py`, `APP/core/app_controller.py`, `APP/ui/bridge.py`):
+   - Single authoritative `WorkerEventQueue` shared between backend engines and UI bridge.
+   - AppController acts as the single entry facade for UI operations (vacuum, reconciliation, consolidation, RSCH) eliminating direct SQLite queries or raw background thread spawns from UI components.
+
+7. **Code Quality & Complexity Invariants**:
+   - 100% of methods and functions strictly adhere to McCabe Cyclomatic Complexity $\le 15$.
+   - Strict static typing with zero implicit `Any` across domain and UI layers.
+   - Zero openpyxl imports in presentation and domain layers.
+   - Bit-exact financial invariants verified against golden synthetic test suites.
