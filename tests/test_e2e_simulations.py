@@ -82,10 +82,10 @@ def test_simulation_runner_smoke_scenarios_pass(tmp_path):
             f"{completed.stdout[-3000:]}\n--- stderr ---\n{completed.stderr[-2000:]}"
         )
 
-    results = json.loads(out_json.read_text(encoding="utf-8"))
-    # ``results`` is a list of {"name", "ok", "msg", ...}.
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    results = payload.get("results") if isinstance(payload, dict) else payload
     assert isinstance(results, list) and results, (
-        f"no scenarios recorded in {out_json}: {results!r}"
+        f"no scenarios recorded in {out_json}: {payload!r}"
     )
     failed = [r.get("name", "?") for r in results if not r.get("ok")]
     assert not failed, (

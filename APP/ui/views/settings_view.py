@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme, card_container, stat_card
@@ -51,13 +53,14 @@ def build_settings_view(
         width=260,
     )
 
-    def _save_settings() -> None:
+    def _save_settings(_e: Any = None) -> None:
         try:
-            drives = [d.strip().upper() for d in drives_field.value.split(",") if d.strip()]
+            raw_drives = drives_field.value or ""
+            drives = [d.strip().upper() for d in raw_drives.split(",") if d.strip()]
             ok = bridge.save_app_settings(
-                master_file=master_path_field.value.strip(),
-                output_dir=output_dir_field.value.strip(),
-                backup_keep=int(backup_keep_field.value.strip() or 10),
+                master_file=(master_path_field.value or "").strip(),
+                output_dir=(output_dir_field.value or "").strip(),
+                backup_keep=int((backup_keep_field.value or "").strip() or 10),
                 drive_letters=drives,
             )
             if ok:
@@ -67,10 +70,10 @@ def build_settings_view(
         except Exception as err:
             state.show_toast(f"Ошибка сохранения настроек: {err}", "error")
 
-    def _open_config_folder() -> None:
+    def _open_config_folder(_e: Any = None) -> None:
         bridge.open_folder(bridge.config_path.parent)
 
-    def _reset_defaults() -> None:
+    def _reset_defaults(_e: Any = None) -> None:
         master_path_field.value = "Master_Report.xlsx"
         output_dir_field.value = "output"
         backup_keep_field.value = "10"

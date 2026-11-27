@@ -13,8 +13,11 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = ["E", "F"]
+select = ["E", "F", "B", "PIE", "W291", "S110", "S112", "S608", "C901", "SIM114"]
 ignore = ["E402", "E501", "E701"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
 "APP/core/domain/__init__.py" = ["F401"]

@@ -156,14 +156,47 @@ def bench_parse_synthetic_workbook(tmp_dir: Path) -> float:
 
 def bench_apply_financial_rules() -> float:
     """Time to apply financial rules to a synthetic batch."""
+    from core.domain.interfaces import IPersistence
     from core.domain.logic_service import LogicService
 
-    class _Stub:
-        def get_consolidated_data(self, s: str) -> list[dict[str, Any]]:
+    class _Stub(IPersistence):
+        def init_db(self) -> None:
+            return None
+
+        def save_session(self, session_id: str, metadata: dict[str, Any]) -> None:
+            return None
+
+        def save_file_metadata(self, session_id: str, files: list[dict[str, Any]]) -> list[int]:
             return []
 
-        def get_template_errors(self, s: str) -> list[dict[str, Any]]:
+        def save_staging_data(self, file_id: int, rows: list[dict[str, Any]]) -> None:
+            return None
+
+        def save_template_error(self, session_id: str, error_info: dict[str, Any]) -> None:
+            return None
+
+        def get_template_errors(self, session_id: str) -> list[dict[str, Any]]:
             return []
+
+        def get_session_status(self, session_id: str) -> dict[str, Any]:
+            return {}
+
+        def update_session_status(self, session_id: str, status: str) -> None:
+            return None
+
+        def update_file_status(
+            self, file_id: int, status: str, error_message: str | None = None
+        ) -> None:
+            return None
+
+        def get_consolidated_data(self, session_id: str) -> list[dict[str, Any]]:
+            return []
+
+        def wait_for_writes(self, timeout: float = 30.0) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
 
     logic = LogicService(_Stub(), config={"logic": {}})
     # 100 rows — realistic per-day per-employee volume.

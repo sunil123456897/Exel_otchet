@@ -225,6 +225,16 @@ class MatchingCascadeEngine:
     ) -> None:
         self._alias_resolver = alias_resolver
 
+    @staticmethod
+    def _matches_callable_alias(
+        resolver: Callable[[str], Sequence[str]], source: str, target: str
+    ) -> bool:
+        aliases = resolver(source)
+        if not aliases:
+            return False
+        norm_target = normalize_canonical_text(target)
+        return any(normalize_canonical_text(al) == norm_target for al in aliases)
+
     def _is_alias_match(self, a: MatchCandidate, b: MatchCandidate) -> bool:
         """Check if candidate a and candidate b are declared aliases."""
         if not self._alias_resolver:
@@ -235,24 +245,17 @@ class MatchingCascadeEngine:
                 if self._alias_resolver.is_alias(a.identifier, b.identifier):
                     return True
             except Exception:
-                pass
+                logging.debug("Alias repository lookup failed", exc_info=True)
 
         if callable(self._alias_resolver):
             try:
-                aliases_a = self._alias_resolver(a.identifier)
-                if aliases_a:
-                    norm_b = normalize_canonical_text(b.identifier)
-                    for al in aliases_a:
-                        if normalize_canonical_text(al) == norm_b:
-                            return True
-                aliases_b = self._alias_resolver(b.identifier)
-                if aliases_b:
-                    norm_a = normalize_canonical_text(a.identifier)
-                    for al in aliases_b:
-                        if normalize_canonical_text(al) == norm_a:
-                            return True
+                return self._matches_callable_alias(
+                    self._alias_resolver, a.identifier, b.identifier
+                ) or self._matches_callable_alias(
+                    self._alias_resolver, b.identifier, a.identifier
+                )
             except Exception:
-                pass
+                logging.debug("Callable alias lookup failed", exc_info=True)
 
         return False
 

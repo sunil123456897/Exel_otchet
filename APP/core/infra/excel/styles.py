@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 
 from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -123,6 +123,65 @@ def apply_header_cell_style(cell: Cell | MergedCell) -> None:
     cell.border = BORDER_HAIRLINE
 
 
+_STATUS_STYLE_PRESETS: dict[CellStyleKind, tuple[PatternFill, Font, Alignment, Border]] = {
+    CellStyleKind.STATUS_MATCHED: (
+        FILL_STATUS_MATCHED,
+        FONT_STATUS_MATCHED,
+        ALIGN_CENTER,
+        BORDER_HAIRLINE,
+    ),
+    CellStyleKind.STATUS_DISCREPANCY: (
+        FILL_STATUS_DISCREPANCY,
+        FONT_STATUS_DISCREPANCY,
+        ALIGN_CENTER,
+        BORDER_HAIRLINE,
+    ),
+    CellStyleKind.STATUS_UNMATCHED: (
+        FILL_STATUS_UNMATCHED,
+        FONT_STATUS_UNMATCHED,
+        ALIGN_CENTER,
+        BORDER_HAIRLINE,
+    ),
+}
+
+_NUMERIC_STYLE_KINDS = frozenset(
+    {CellStyleKind.CURRENCY, CellStyleKind.NUMBER, CellStyleKind.PERCENT}
+)
+
+
+def _is_numeric_value(val: Any) -> bool:
+    return isinstance(val, (int, float, Decimal))
+
+
+def _resolve_default_alignment(val: Any) -> Alignment:
+    if _is_numeric_value(val):
+        return ALIGN_RIGHT
+    if isinstance(val, (bool, date, datetime)):
+        return ALIGN_CENTER
+    return ALIGN_LEFT
+
+
+def _resolve_numeric_format(
+    style_kind: CellStyleKind, val: Any, custom_format: Optional[str]
+) -> str:
+    if custom_format:
+        return custom_format
+    if style_kind == CellStyleKind.PERCENT:
+        return "0.00%"
+    if style_kind == CellStyleKind.NUMBER and isinstance(val, int):
+        return "#,##0"
+    return "#,##0.00"
+
+
+def _apply_bold_total_style(cell: Cell | MergedCell, custom_format: Optional[str]) -> None:
+    cell.fill = FILL_TOTAL
+    cell.font = FONT_TOTAL
+    cell.border = BORDER_TOTAL
+    cell.alignment = ALIGN_RIGHT if _is_numeric_value(cell.value) else ALIGN_LEFT
+    if custom_format or _is_numeric_value(cell.value):
+        cell.number_format = custom_format or "#,##0.00"
+
+
 def apply_cell_style(
     cell: Cell | MergedCell,
     style_kind: CellStyleKind,
@@ -132,68 +191,27 @@ def apply_cell_style(
     hyperlink: Optional[str] = None,
 ) -> None:
     """Apply Swiss Financial typography, borders, fills, and alignments to a cell."""
-    base_fill = FILL_ZEBRA_ODD if is_odd_row else FILL_ZEBRA_EVEN
-
     if style_kind == CellStyleKind.HEADER:
         apply_header_cell_style(cell)
         return
 
-    if style_kind == CellStyleKind.STATUS_MATCHED:
-        cell.fill = FILL_STATUS_MATCHED
-        cell.font = FONT_STATUS_MATCHED
-        cell.alignment = ALIGN_CENTER
-        cell.border = BORDER_HAIRLINE
-    elif style_kind == CellStyleKind.STATUS_DISCREPANCY:
-        cell.fill = FILL_STATUS_DISCREPANCY
-        cell.font = FONT_STATUS_DISCREPANCY
-        cell.alignment = ALIGN_CENTER
-        cell.border = BORDER_HAIRLINE
-    elif style_kind == CellStyleKind.STATUS_UNMATCHED:
-        cell.fill = FILL_STATUS_UNMATCHED
-        cell.font = FONT_STATUS_UNMATCHED
-        cell.alignment = ALIGN_CENTER
-        cell.border = BORDER_HAIRLINE
+    base_fill = FILL_ZEBRA_ODD if is_odd_row else FILL_ZEBRA_EVEN
+    preset = _STATUS_STYLE_PRESETS.get(style_kind)
+    if preset is not None:
+        cell.fill, cell.font, cell.alignment, cell.border = preset
     elif style_kind == CellStyleKind.BOLD_TOTAL:
-        cell.fill = FILL_TOTAL
-        cell.font = FONT_TOTAL
-        cell.border = BORDER_TOTAL
-        cell.alignment = (
-            ALIGN_RIGHT if isinstance(cell.value, (int, float, Decimal)) else ALIGN_LEFT
+        _apply_bold_total_style(cell, custom_format)
+    elif style_kind in _NUMERIC_STYLE_KINDS:
+        cell.fill, cell.font, cell.alignment, cell.border = (
+            base_fill,
+            FONT_REGULAR,
+            ALIGN_RIGHT,
+            BORDER_HAIRLINE,
         )
-        if custom_format:
-            cell.number_format = custom_format
-        elif isinstance(cell.value, (int, float, Decimal)):
-            cell.number_format = "#,##0.00"
-    elif style_kind == CellStyleKind.CURRENCY:
-        cell.fill = base_fill
-        cell.font = FONT_REGULAR
-        cell.alignment = ALIGN_RIGHT
-        cell.border = BORDER_HAIRLINE
-        cell.number_format = custom_format or "#,##0.00"
-    elif style_kind == CellStyleKind.NUMBER:
-        cell.fill = base_fill
-        cell.font = FONT_REGULAR
-        cell.alignment = ALIGN_RIGHT
-        cell.border = BORDER_HAIRLINE
-        cell.number_format = custom_format or (
-            "#,##0" if isinstance(cell.value, int) else "#,##0.00"
-        )
-    elif style_kind == CellStyleKind.PERCENT:
-        cell.fill = base_fill
-        cell.font = FONT_REGULAR
-        cell.alignment = ALIGN_RIGHT
-        cell.border = BORDER_HAIRLINE
-        cell.number_format = custom_format or "0.00%"
+        cell.number_format = _resolve_numeric_format(style_kind, cell.value, custom_format)
     else:  # CellStyleKind.DEFAULT
-        cell.fill = base_fill
-        cell.font = FONT_REGULAR
-        cell.border = BORDER_HAIRLINE
-        if isinstance(cell.value, (int, float, Decimal)):
-            cell.alignment = ALIGN_RIGHT
-        elif isinstance(cell.value, (bool, date, datetime)):
-            cell.alignment = ALIGN_CENTER
-        else:
-            cell.alignment = ALIGN_LEFT
+        cell.fill, cell.font, cell.border = base_fill, FONT_REGULAR, BORDER_HAIRLINE
+        cell.alignment = _resolve_default_alignment(cell.value)
         if custom_format:
             cell.number_format = custom_format
 

@@ -172,6 +172,20 @@ def resolve_employee_path(
     return path_str, None, False
 
 
+def _pick_newer_report(candidate: Path, existing: Optional[Path]) -> Path:
+    if existing is None or candidate.stat().st_mtime > existing.stat().st_mtime:
+        return candidate
+    return existing
+
+
+def _classify_report_kind(name_lower: str) -> Optional[str]:
+    if "master" in name_lower or "сводный" in name_lower:
+        return "master"
+    if "рсч" in name_lower or "rsch" in name_lower:
+        return "rsch"
+    return None
+
+
 def find_suggested_reconciliation_files(
     search_dirs: Iterable[Path],
 ) -> tuple[Optional[Path], Optional[Path]]:
@@ -186,13 +200,11 @@ def find_suggested_reconciliation_files(
             for f in d.glob("*.xlsx"):
                 if f.name.startswith("~$"):
                     continue
-                name_lower = f.name.lower()
-                if "master" in name_lower or "сводный" in name_lower:
-                    if not master_candidate or f.stat().st_mtime > master_candidate.stat().st_mtime:
-                        master_candidate = f
-                elif "рсч" in name_lower or "rsch" in name_lower:
-                    if not rsch_candidate or f.stat().st_mtime > rsch_candidate.stat().st_mtime:
-                        rsch_candidate = f
+                kind = _classify_report_kind(f.name.lower())
+                if kind == "master":
+                    master_candidate = _pick_newer_report(f, master_candidate)
+                elif kind == "rsch":
+                    rsch_candidate = _pick_newer_report(f, rsch_candidate)
         except Exception as e:
             logger.debug("Error scanning directory %s: %s", d, e)
 

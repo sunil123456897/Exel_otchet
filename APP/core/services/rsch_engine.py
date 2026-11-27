@@ -64,6 +64,7 @@ class RschRequest:
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     source_paths: Optional[Sequence[Path]] = None
+    export_excel: bool = True
 
 
 @dataclass(frozen=True)
@@ -107,14 +108,15 @@ class RschEngine:
     ) -> None:
         if on_progress is not None:
             try:
-                on_progress(pct)
+                pct_100 = min(100.0, max(0.0, pct * 100.0 if pct <= 1.0 else pct))
+                on_progress(pct_100)
             except Exception:
-                pass
+                logger.debug("on_progress callback failed", exc_info=True)
         if on_current_file is not None and current_file is not None:
             try:
                 on_current_file(current_file, file_idx, total_files)
             except Exception:
-                pass
+                logger.debug("on_current_file callback failed", exc_info=True)
         if self.event_queue is not None:
             self.event_queue.publish(
                 PipelineProgressEvent(
@@ -211,17 +213,24 @@ class RschEngine:
                     name="СВОД",
                     headers=headers,
                     rows=table_rows,
-                    total_columns=[6, 7],
+                    total_columns=[5, 6],
                 )
             )
             return sheets
+
+        def _date_sort_key(date_key: str) -> tuple[int, int, int, int, str]:
+            try:
+                dt = datetime.datetime.strptime(date_key, "%d.%m.%Y")
+                return (0, dt.year, dt.month, dt.day, date_key)
+            except ValueError:
+                return (1, 9999, 99, 99, date_key)
 
         grouped: Dict[str, List[Dict[str, Any]]] = {}
         for r in rows:
             grouped.setdefault(r["date"], []).append(r)
 
         headers = list(_DEFAULT_RSCH_HEADERS)
-        for d_str in sorted(grouped.keys()):
+        for d_str in sorted(grouped.keys(), key=_date_sort_key):
             group_rows = grouped[d_str]
             formatted_rows = [
                 [
@@ -241,7 +250,7 @@ class RschEngine:
                     name=d_str,
                     headers=headers,
                     rows=formatted_rows,
-                    total_columns=[5, 6],
+                    total_columns=[4, 5],
                 )
             )
         if not sheets:
@@ -250,7 +259,7 @@ class RschEngine:
                     name=target_date or "РСЧ",
                     headers=headers,
                     rows=[],
-                    total_columns=[5, 6],
+                    total_columns=[4, 5],
                 )
             )
         return sheets
@@ -285,16 +294,18 @@ class RschEngine:
                 execution_time_seconds=time.monotonic() - t0,
             )
 
-        output_path = request.output_path or Path(f"РСЧ_отчет_{request.target_date}.xlsx")
-        if output_path.exists() and not is_file_writable(str(output_path)):
-            return RschResult(
-                success=False,
-                output_path=None,
-                total_statements=len(sources),
-                total_rows=0,
-                error=f"Файл '{output_path.name}' заблокирован в Excel. Закройте его и повторите.",
-                execution_time_seconds=time.monotonic() - t0,
-            )
+        output_path: Optional[Path] = request.output_path
+        if request.export_excel:
+            output_path = output_path or Path(f"РСЧ_отчет_{request.target_date}.xlsx")
+            if output_path.exists() and not is_file_writable(str(output_path)):
+                return RschResult(
+                    success=False,
+                    output_path=None,
+                    total_statements=len(sources),
+                    total_rows=0,
+                    error=f"Файл '{output_path.name}' заблокирован в Excel. Закройте его и повторите.",
+                    execution_time_seconds=time.monotonic() - t0,
+                )
 
         filter_mode, start_d, end_d = self._resolve_date_filter(request)
         all_rows: List[Dict[str, Any]] = []
@@ -352,6 +363,22 @@ class RschEngine:
                 rows=all_rows,
             )
 
+        if not request.export_excel:
+            self._publish_progress(
+                1.0, f"РСЧ выписки прочитаны ({len(all_rows)} строк)", on_progress=on_progress
+            )
+            return RschResult(
+                success=True,
+                output_path=None,
+                total_statements=total_files,
+                total_rows=len(all_rows),
+                unmapped_rows=total_unmapped,
+                error=None,
+                execution_time_seconds=time.monotonic() - t0,
+                rows=all_rows,
+            )
+
+        assert output_path is not None
         self._publish_progress(0.80, "Формирование отчета РСЧ", on_progress=on_progress)
         sheets = self._build_sheets_spec(all_rows, filter_mode, request.target_date)
 

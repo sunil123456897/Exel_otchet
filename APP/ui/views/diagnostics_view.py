@@ -2,83 +2,55 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import platform
 import sys
-from typing import cast
+from typing import Any, cast
+
 import flet as ft
+
+from ui.bridge import BackendBridge
+from ui.components.picker_helpers import get_or_create_clipboard
 from ui.state import AppState
 from ui.theme import AppTheme, _as_icon, card_container, stat_card
-from ui.bridge import BackendBridge
 
 
-def build_diagnostics_view(
-    state: AppState,
-    bridge: BackendBridge,
-    page: ft.Page,
-) -> ft.Control:
-    """Build system diagnostics and maintenance view with export tools."""
+def _safe_pkg_version(dist_name: str, fallback: str = "Отсутствует") -> str:
+    try:
+        return importlib.metadata.version(dist_name)
+    except Exception:
+        return fallback
 
-    # 1. System Info Pills
+
+def _build_diagnostics_kpi_strip() -> ft.Row:
     python_ver = sys.version.split()[0]
     os_info = platform.platform()
+    calamine_ver = _safe_pkg_version("python-calamine")
+    if calamine_ver == "Отсутствует":
+        try:
+            import python_calamine
 
-    try:
-        import python_calamine
+            calamine_ver = getattr(python_calamine, "__version__", "Rust Native (OK)")
+        except Exception:
+            calamine_ver = "Отсутствует"
+    openpyxl_ver = _safe_pkg_version("openpyxl")
 
-        calamine_ver = getattr(python_calamine, "__version__", "Rust Native (OK)")
-    except Exception:
-        calamine_ver = "Отсутствует"
-
-    try:
-        import importlib.metadata
-
-        openpyxl_ver = importlib.metadata.version("openpyxl")
-    except Exception:
-        openpyxl_ver = "Отсутствует"
-
-    # Top KPI Metrics Strip
-    kpi_strip = ft.Row(
+    return ft.Row(
         controls=[
-            stat_card(
-                "Среда Python",
-                python_ver,
-                f"ОС: {os_info[:16]}",
-                cast(str, ft.Icons.TERMINAL),
-                width=170,
-            ),
-            stat_card(
-                "Calamine Reader",
-                calamine_ver,
-                "Быстрый парсер Excel",
-                cast(str, ft.Icons.FLASH_ON),
-                AppTheme.SUCCESS,
-                width=170,
-            ),
-            stat_card(
-                "OpenPyXL",
-                openpyxl_ver,
-                "Форматирование ячеек",
-                cast(str, ft.Icons.GRID_ON),
-                AppTheme.INFO,
-                width=170,
-            ),
-            stat_card(
-                "База SQLite",
-                "cache.db",
-                "WAL-режим включен",
-                cast(str, ft.Icons.STORAGE),
-                ft.Colors.GREY_500,
-                width=180,
-            ),
+            stat_card("Среда Python", python_ver, f"ОС: {os_info[:16]}", cast(str, ft.Icons.TERMINAL), width=170),
+            stat_card("Calamine Reader", calamine_ver, "Быстрый парсер Excel", cast(str, ft.Icons.FLASH_ON), AppTheme.SUCCESS, width=170),
+            stat_card("OpenPyXL", openpyxl_ver, "Форматирование ячеек", cast(str, ft.Icons.GRID_ON), AppTheme.INFO, width=170),
+            stat_card("База SQLite", "cache.db", "WAL-режим включен", cast(str, ft.Icons.STORAGE), ft.Colors.GREY_500, width=180),
         ],
         spacing=10,
         wrap=True,
     )
 
-    # 2. Database Maintenance Card
+
+def _build_db_card(state: AppState, bridge: BackendBridge, page: ft.Page) -> ft.Control:
     db_status_text = ft.Text("Статус базы данных: Не проверялся", size=12)
 
-    def _check_db() -> None:
+    def _check_db(_e: Any = None) -> None:
         ok, msg = bridge.check_db_integrity()
         if ok:
             db_status_text.value = "✓ Целостность SQLite: PRAGMA integrity_check пройден (OK)"
@@ -90,12 +62,11 @@ def build_diagnostics_view(
             state.show_toast(f"Ошибка БД: {msg}", "error")
         page.update()
 
-    def _export_diag_zip() -> None:
-        zip_path = bridge.export_diagnostic_package()
-        if zip_path:
+    def _export_diag_zip(_e: Any = None) -> None:
+        if bridge.export_diagnostic_package():
             page.update()
 
-    db_card = card_container(
+    return card_container(
         content=ft.Column(
             controls=[
                 db_status_text,
@@ -117,7 +88,7 @@ def build_diagnostics_view(
                                 shape=ft.RoundedRectangleBorder(radius=6),
                             ),
                             disabled=state.is_busy,
-                            on_click=lambda e: bridge.vacuum_db(),
+                            on_click=lambda _e: bridge.vacuum_db(),
                         ),
                         ft.OutlinedButton(
                             content="Диагностический архив (ZIP)",
@@ -138,7 +109,30 @@ def build_diagnostics_view(
         icon=cast(str, ft.Icons.STORAGE),
     )
 
-    # 3. Live Logs Viewer
+
+def _copy_logs_to_clipboard(page: ft.Page, state: AppState, text: str) -> None:
+    try:
+        if hasattr(page, "set_clipboard"):
+            page.set_clipboard(text)
+            state.show_toast("Логи скопированы в буфер обмена", "info")
+        elif hasattr(page, "run_task"):
+            clipboard = get_or_create_clipboard(page)
+
+            async def _do_copy() -> None:
+                try:
+                    await clipboard.set(text)
+                    state.show_toast("Логи скопированы в буфер обмена", "info")
+                except Exception as ex:
+                    state.show_toast(f"Не удалось скопировать: {ex}", "error")
+
+            page.run_task(_do_copy)
+        else:
+            state.show_toast("Буфер обмена недоступен", "warning")
+    except Exception as ex:
+        state.show_toast(f"Не удалось скопировать: {ex}", "error")
+
+
+def _build_live_logs_card(state: AppState, bridge: BackendBridge, page: ft.Page) -> ft.Control:
     log_text_field = ft.TextField(
         multiline=True,
         read_only=True,
@@ -152,28 +146,38 @@ def build_diagnostics_view(
         expand=True,
     )
 
-    def _copy_logs() -> None:
-        text = "\n".join(state.recent_logs) if state.recent_logs else "Нет записей в логе"
+    def _refresh_live_logs() -> None:
+        if getattr(log_text_field, "page", None) is None:
+            state.remove_log_listener(_refresh_live_logs)
+            return
+        log_text_field.value = (
+            "\n".join(state.recent_logs)
+            if state.recent_logs
+            else "Логи запуска и операций формируются..."
+        )
         try:
-            if hasattr(page, "set_clipboard"):
-                page.set_clipboard(text)
-            state.show_toast("Логи скопированы в буфер обмена", "info")
-        except Exception as ex:
-            state.show_toast(f"Не удалось скопировать: {ex}", "error")
+            log_text_field.update()
+        except Exception:
+            state.remove_log_listener(_refresh_live_logs)
 
-    def _open_logs_folder() -> None:
+    state.set_log_listener(_refresh_live_logs)
+
+    def _copy_logs(_e: Any = None) -> None:
+        text = "\n".join(state.recent_logs) if state.recent_logs else "Нет записей в логе"
+        _copy_logs_to_clipboard(page, state, text)
+
+    def _open_logs_folder(_e: Any = None) -> None:
         logs_dir = bridge.app_root / "logs"
-        if not logs_dir.exists():
-            logs_dir.mkdir(parents=True, exist_ok=True)
+        logs_dir.mkdir(parents=True, exist_ok=True)
         bridge.open_folder(logs_dir)
 
-    def _clear_logs() -> None:
+    def _clear_logs(_e: Any = None) -> None:
         state.recent_logs.clear()
         log_text_field.value = ""
         page.update()
         state.show_toast("Окно логов очищено", "info")
 
-    logs_card = card_container(
+    return card_container(
         content=ft.Column(
             controls=[
                 ft.Row(
@@ -200,7 +204,7 @@ def build_diagnostics_view(
                                 ft.TextButton(
                                     content="Очистить",
                                     icon=ft.Icons.CLEAR_ALL,
-                                    on_click=lambda e: _clear_logs(),
+                                    on_click=_clear_logs,
                                 ),
                             ],
                             spacing=6,
@@ -219,11 +223,18 @@ def build_diagnostics_view(
         expand=True,
     )
 
+
+def build_diagnostics_view(
+    state: AppState,
+    bridge: BackendBridge,
+    page: ft.Page,
+) -> ft.Control:
+    """Build system diagnostics and maintenance view with export tools."""
     return ft.Column(
         controls=[
-            kpi_strip,
-            db_card,
-            logs_card,
+            _build_diagnostics_kpi_strip(),
+            _build_db_card(state, bridge, page),
+            _build_live_logs_card(state, bridge, page),
         ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,
@@ -231,7 +242,8 @@ def build_diagnostics_view(
     )
 
 
-def _info_chip(title: str, val: str, icon: str) -> ft.Container:
+def _info_chip(title: str, val: str, icon: Any) -> ft.Container:
+    """Build a compact diagnostic metadata badge."""
     return ft.Container(
         content=ft.Row(
             controls=[

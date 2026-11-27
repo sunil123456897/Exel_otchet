@@ -16,7 +16,7 @@
 ### 2. 🏦 Обработка и нормализация выписок (РСЧ)
 - Мгновенный импорт и сведение банковских выписок любого объема из форматов `.xlsx`, `.xlsb` и `.xls`.
 - Использование сверхбыстрого движка на Rust (`python-calamine`) для парсинга тяжелых файлов.
-- Формирование структурированного единого реестра `output/РСЧ.xlsx`.
+- Формирование структурированного единого реестра `output/РСЧ_{DD.MM.YYYY}.xlsx`.
 
 ### 3. ⚖️ Интеллектуальная сверка транзакций (Reconciliation)
 - Двухсторонняя сверка между банковскими выписками и данными из отчетов кураторов.
@@ -142,9 +142,14 @@ pytest --cov=APP --cov-branch --cov-report=term-missing
 # Запуск сквозных E2E-тестов на реальных данных
 pytest --run-e2e
 
-# Проверка строгой статической типизации
-mypy APP tools
+# Проверка строгой статической типизации (domain/UI + entrypoints + tools)
+python tools/ci_mypy_check.py
+mypy APP/main.py APP/headless_run.py --strict --ignore-missing-imports
+mypy tools --ignore-missing-imports
 
-# Проверка линтером и аудит цикломатической сложности
+# Проверка линтером, безопасности (S110/S112/S608) и цикломатической сложности (C901 <= 15)
 ruff check APP tools tests
+
+# Локальный pre-commit набор
+python tools/precommit_check.py
 ```

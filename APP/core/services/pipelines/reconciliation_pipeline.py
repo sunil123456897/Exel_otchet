@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import enum
 import logging
 from dataclasses import dataclass, field
@@ -15,7 +14,6 @@ from core.domain.matching import (
     MatchingCascadeEngine,
     MatchingOptions,
 )
-from core.domain.utils_helpers import normalize_text
 from core.infra.customer_alias_repo import CustomerAliasRepository
 from core.infra.event_queue import WorkerEventQueue, PipelineProgressEvent
 
@@ -51,17 +49,96 @@ class ReconciliationResult:
     audit_entries: List[Dict[str, Any]] = field(default_factory=list)
 
 
-def _token_sort_ratio(text_a: str, text_b: str) -> float:
-    tokens_a = " ".join(sorted(normalize_text(text_a).split()))
-    tokens_b = " ".join(sorted(normalize_text(text_b).split()))
-    if not tokens_a or not tokens_b:
-        return 0.0
-    if tokens_a == tokens_b:
-        return 100.0
-    return difflib.SequenceMatcher(None, tokens_a, tokens_b).ratio() * 100.0
-
-
 from core.services.reconciliation_engine import ReconciliationEngine
+
+
+_STATUS_MAP: dict[str, ReconciliationMatchStatus] = {
+    "exact": ReconciliationMatchStatus.EXACT,
+    "alias": ReconciliationMatchStatus.ALIAS,
+    "fuzzy": ReconciliationMatchStatus.FUZZY,
+}
+
+
+def _records_to_candidates(
+    records: List[Dict[str, Any]], *, source_label: str, payload_key: str
+) -> List[MatchCandidate]:
+    candidates: List[MatchCandidate] = []
+    for idx, entry in enumerate(records):
+        raw_cust = str(entry.get("customer", "") or "").strip()
+        amt = entry.get("amount", Decimal("0.00"))
+        if not isinstance(amt, Decimal):
+            amt = to_decimal_soft(
+                amt,
+                error_label="Reconciliation Amount",
+                source=source_label,
+                kind="reconciliation",
+                reason="invalid_amount",
+            )
+        candidates.append(
+            MatchCandidate(
+                id=entry.get("id", idx),
+                identifier=raw_cust,
+                amount=amt,
+                original_record=entry,
+                extra_info={"idx": idx, payload_key: entry},
+            )
+        )
+    return candidates
+
+
+def _to_reconciliation_item(
+    res_item: Any, audit_entries: List[Dict[str, Any]]
+) -> tuple[ReconciliationItem, bool]:
+    raw_customer = res_item.primary.identifier
+    rsch_id = res_item.primary.id
+    rsch_amt = res_item.primary.amount
+    matched_status = _STATUS_MAP.get(res_item.status)
+    if matched_status is not None and res_item.matched is not None:
+        rec = res_item.matched.original_record
+        matched_cust = rec.get("customer") if isinstance(rec, dict) else res_item.matched.identifier
+        matched_curator = rec.get("curator") if isinstance(rec, dict) else None
+        if matched_status == ReconciliationMatchStatus.FUZZY:
+            score_val = res_item.score * 100.0
+            details = f"Fuzzy token sort match ({score_val:.1f}%)"
+        elif matched_status == ReconciliationMatchStatus.ALIAS:
+            score_val = 100.0
+            details = "Matched via Customer Alias dictionary"
+        else:
+            score_val = 100.0
+            details = "Exact normalized match"
+        return (
+            ReconciliationItem(
+                rsch_id=rsch_id,
+                rsch_customer=raw_customer,
+                rsch_amount=rsch_amt,
+                status=matched_status,
+                matched_customer=matched_cust,
+                matched_curator=matched_curator,
+                score=score_val,
+                details=details,
+            ),
+            True,
+        )
+
+    audit_entries.append(
+        {
+            "rsch_id": rsch_id,
+            "customer": raw_customer,
+            "amount": str(rsch_amt),
+            "reason": "unmapped_entity_below_threshold",
+        }
+    )
+    return (
+        ReconciliationItem(
+            rsch_id=rsch_id,
+            rsch_customer=raw_customer,
+            rsch_amount=rsch_amt,
+            status=ReconciliationMatchStatus.UNMAPPED,
+            score=0.0,
+            details="No match found above threshold" if raw_customer else "Empty customer name",
+        ),
+        False,
+    )
 
 
 class ReconciliationPipeline:
@@ -87,58 +164,12 @@ class ReconciliationPipeline:
         master_records: List[Dict[str, Any]],
         rsch_entries: List[Dict[str, Any]],
     ) -> ReconciliationResult:
+        """Run 3-tier matching cascade between RSCH entries and master records."""
         total = len(rsch_entries)
-        items: List[ReconciliationItem] = []
-        audit_entries: List[Dict[str, Any]] = []
-        matched_count = 0
-        unmapped_count = 0
-
-        # Convert rsch_entries (primary) to MatchCandidates
-        candidates_rsch: List[MatchCandidate] = []
-        for idx, entry in enumerate(rsch_entries):
-            raw_cust = str(entry.get("customer", "") or "").strip()
-            amt = entry.get("amount", Decimal("0.00"))
-            if not isinstance(amt, Decimal):
-                amt = to_decimal_soft(
-                    amt,
-                    error_label="Reconciliation Amount",
-                    source="RSCH",
-                    kind="reconciliation",
-                    reason="invalid_amount",
-                )
-            candidates_rsch.append(
-                MatchCandidate(
-                    id=entry.get("id", idx),
-                    identifier=raw_cust,
-                    amount=amt,
-                    original_record=entry,
-                    extra_info={"idx": idx, "entry": entry},
-                )
-            )
-
-        # Convert master_records (target) to MatchCandidates
-        candidates_master: List[MatchCandidate] = []
-        for idx, m in enumerate(master_records):
-            raw_cust = str(m.get("customer", "") or "").strip()
-            amt = m.get("amount", Decimal("0.00"))
-            if not isinstance(amt, Decimal):
-                amt = to_decimal_soft(
-                    amt,
-                    error_label="Reconciliation Amount",
-                    source="Master",
-                    kind="reconciliation",
-                    reason="invalid_amount",
-                )
-            candidates_master.append(
-                MatchCandidate(
-                    id=m.get("id", idx),
-                    identifier=raw_cust,
-                    amount=amt,
-                    original_record=m,
-                    extra_info={"idx": idx, "master": m},
-                )
-            )
-
+        candidates_rsch = _records_to_candidates(rsch_entries, source_label="RSCH", payload_key="entry")
+        candidates_master = _records_to_candidates(
+            master_records, source_label="Master", payload_key="master"
+        )
         f_thresh = (
             self.fuzzy_threshold / 100.0 if self.fuzzy_threshold > 1.0 else self.fuzzy_threshold
         )
@@ -150,113 +181,22 @@ class ReconciliationPipeline:
             audit_unmapped=True,
             allow_id_match=False,
         )
+        cascade_summary = MatchingCascadeEngine(alias_resolver=self.alias_repo).match(
+            candidates_rsch, candidates_master, options=opts
+        )
 
-        engine = MatchingCascadeEngine(alias_resolver=self.alias_repo)
-        cascade_summary = engine.match(candidates_rsch, candidates_master, options=opts)
-
+        items: List[ReconciliationItem] = []
+        audit_entries: List[Dict[str, Any]] = []
+        matched_count = 0
+        unmapped_count = 0
         for idx, res_item in enumerate(cascade_summary.matches):
-            raw_customer = res_item.primary.identifier
-            rsch_id = res_item.primary.id
-            rsch_amt = res_item.primary.amount
-
-            if res_item.status == "exact" and res_item.matched is not None:
-                matched_record = res_item.matched.original_record
-                matched_cust = (
-                    matched_record.get("customer")
-                    if isinstance(matched_record, dict)
-                    else res_item.matched.identifier
-                )
-                matched_curator = (
-                    matched_record.get("curator") if isinstance(matched_record, dict) else None
-                )
-                item = ReconciliationItem(
-                    rsch_id=rsch_id,
-                    rsch_customer=raw_customer,
-                    rsch_amount=rsch_amt,
-                    status=ReconciliationMatchStatus.EXACT,
-                    matched_customer=matched_cust,
-                    matched_curator=matched_curator,
-                    score=100.0,
-                    details="Exact normalized match",
-                )
-                matched_count += 1
-            elif res_item.status == "alias" and res_item.matched is not None:
-                matched_record = res_item.matched.original_record
-                matched_cust = (
-                    matched_record.get("customer")
-                    if isinstance(matched_record, dict)
-                    else res_item.matched.identifier
-                )
-                matched_curator = (
-                    matched_record.get("curator") if isinstance(matched_record, dict) else None
-                )
-                item = ReconciliationItem(
-                    rsch_id=rsch_id,
-                    rsch_customer=raw_customer,
-                    rsch_amount=rsch_amt,
-                    status=ReconciliationMatchStatus.ALIAS,
-                    matched_customer=matched_cust,
-                    matched_curator=matched_curator,
-                    score=100.0,
-                    details="Matched via Customer Alias dictionary",
-                )
-                matched_count += 1
-            elif res_item.status == "fuzzy" and res_item.matched is not None:
-                matched_record = res_item.matched.original_record
-                matched_cust = (
-                    matched_record.get("customer")
-                    if isinstance(matched_record, dict)
-                    else res_item.matched.identifier
-                )
-                matched_curator = (
-                    matched_record.get("curator") if isinstance(matched_record, dict) else None
-                )
-                score_val = res_item.score * 100.0
-                item = ReconciliationItem(
-                    rsch_id=rsch_id,
-                    rsch_customer=raw_customer,
-                    rsch_amount=rsch_amt,
-                    status=ReconciliationMatchStatus.FUZZY,
-                    matched_customer=matched_cust,
-                    matched_curator=matched_curator,
-                    score=score_val,
-                    details=f"Fuzzy token sort match ({score_val:.1f}%)",
-                )
+            item, is_matched = _to_reconciliation_item(res_item, audit_entries)
+            items.append(item)
+            if is_matched:
                 matched_count += 1
             else:
                 unmapped_count += 1
-                audit_record = {
-                    "rsch_id": rsch_id,
-                    "customer": raw_customer,
-                    "amount": str(rsch_amt),
-                    "reason": "unmapped_entity_below_threshold",
-                }
-                audit_entries.append(audit_record)
-                item = ReconciliationItem(
-                    rsch_id=rsch_id,
-                    rsch_customer=raw_customer,
-                    rsch_amount=rsch_amt,
-                    status=ReconciliationMatchStatus.UNMAPPED,
-                    matched_customer=None,
-                    matched_curator=None,
-                    score=0.0,
-                    details=(
-                        "No match found above threshold" if raw_customer else "Empty customer name"
-                    ),
-                )
-
-            items.append(item)
-
-            if self.event_queue and (idx % 10 == 0 or idx == total - 1):
-                pct = (idx + 1) / max(1, total)
-                self.event_queue.publish(
-                    PipelineProgressEvent(
-                        percentage=pct,
-                        message=f"Сверка записей {idx + 1}/{total}",
-                        step=idx + 1,
-                        total_steps=total,
-                    )
-                )
+            self._maybe_emit_progress(idx, total)
 
         return ReconciliationResult(
             total_count=total,
@@ -265,3 +205,14 @@ class ReconciliationPipeline:
             items=items,
             audit_entries=audit_entries,
         )
+
+    def _maybe_emit_progress(self, idx: int, total: int) -> None:
+        if self.event_queue and (idx % 10 == 0 or idx == total - 1):
+            self.event_queue.publish(
+                PipelineProgressEvent(
+                    percentage=(idx + 1) / max(1, total),
+                    message=f"Сверка записей {idx + 1}/{total}",
+                    step=idx + 1,
+                    total_steps=total,
+                )
+            )

@@ -4,7 +4,7 @@ Distinguishes two deployment modes by the presence of source files:
 
 - **Development** (``.py`` files exist): the checker is a no-op. The
   developer runs the app directly from source; no expiry is enforced.
-  This is detected by checking for ``core/ui/ui_sidebar.py`` — a file
+  This is detected by checking for ``ui/app.py`` — a file
   that always exists in a source checkout but is removed by the
   production build (see ``tools/update_from_github.ps1`` →
   ``Compile-And-Protect``).
@@ -32,7 +32,7 @@ _log = logging.getLogger("license")
 
 # Marker file whose presence signals "running from source" (development).
 # In production this file is removed by the update script.
-_DEV_MARKER = Path(__file__).resolve().parent / "ui" / "ui_sidebar.py"
+_DEV_MARKER = Path(__file__).resolve().parents[1] / "ui" / "app.py"
 
 _LICENSE_FILE = Path(__file__).resolve().parents[1] / ".license"
 _LASTRUN_FILE = Path(__file__).resolve().parents[1] / ".last_run"

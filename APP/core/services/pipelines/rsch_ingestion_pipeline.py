@@ -75,23 +75,40 @@ class RschIngestionPipeline:
                 elapsed_seconds=time.time() - start_time,
             )
 
-        target_str = config.target_date.strftime("%d.%m.%Y") if config.target_date else "all"
-        mode = "day" if config.target_date else "all"
+        if config.start_date or config.end_date:
+            mode = "period"
+            start_str = config.start_date.strftime("%d.%m.%Y") if config.start_date else None
+            end_str = config.end_date.strftime("%d.%m.%Y") if config.end_date else None
+            target_str = start_str or end_str or "all"
+        elif config.target_date:
+            mode = "day"
+            start_str = None
+            end_str = None
+            target_str = config.target_date.strftime("%d.%m.%Y")
+        else:
+            mode = "all"
+            start_str = None
+            end_str = None
+            target_str = "all"
+
         req = RschRequest(
             target_date=target_str,
             period_mode=mode,
+            start_date=start_str,
+            end_date=end_str,
             source_paths=source_paths,
+            export_excel=False,
         )
         res = self.engine.process_statements(req, cancel_event=config.cancel_event)
         all_rows: List[Dict[str, Any]] = [dict(r) for r in res.rows]
 
-        if not res.success and not all_rows:
+        if not res.success:
             return RschIngestionResult(
                 success=False,
                 total_files=total_files,
                 processed_files=0,
-                total_rows=0,
-                rows=[],
+                total_rows=len(all_rows),
+                rows=all_rows,
                 elapsed_seconds=time.time() - start_time,
                 error_message=res.error or "Failed to ingest RSCH statements",
             )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, cast
+from typing import Any, Mapping, cast
 import flet as ft
 from ui.bridge import BackendBridge
 from ui.state import AppState
@@ -195,14 +195,32 @@ def _build_emp_table(filtered_emp: list[tuple[str, list[Any], bool]], dark_mode:
     )
 
 
+def _format_session_entry(s: Mapping[str, Any]) -> tuple[bool, str, str, str, str]:
+    if "filename" in s or "success" in s:
+        is_ok = bool(s.get("success", False))
+        label = str(s.get("filename") or s.get("path") or "Отчет")
+        time_str = str(s.get("time") or "")
+        metric_str = f"{s.get('size_kb', 0)} КБ"
+        badge_text = "Успешно" if is_ok else "Ошибка"
+        return is_ok, label, time_str, metric_str, badge_text
+    status_text = str(s.get("status", "unknown"))
+    is_ok = status_text == "completed"
+    label = f"Сессия #{str(s.get('session_id', ''))[:8]}"
+    time_str = str(s.get("created_at", ""))[:19]
+    metric_str = f"{s.get('total_rows', s.get('file_count', 0))} строк"
+    badge_text = "Успешно" if is_ok else status_text
+    return is_ok, label, time_str, metric_str, badge_text
+
+
 def _build_sessions_card(state: AppState) -> ft.Control | None:
-    recent_s = getattr(state, "recent_sessions", None) or getattr(state, "recent_outputs", None)
+    recent_sessions = getattr(state, "recent_sessions", None)
+    recent_outputs = getattr(state, "recent_outputs", None)
+    recent_s = recent_sessions or recent_outputs
     if not recent_s:
         return None
     session_rows: list[ft.Control] = []
     for s in recent_s[:5]:
-        status_text = s.get("status", "unknown")
-        is_ok = status_text == "completed"
+        is_ok, label, time_str, metric_str, badge_text = _format_session_entry(s)
         session_rows.append(
             ft.Row(
                 controls=[
@@ -211,11 +229,11 @@ def _build_sessions_card(state: AppState) -> ft.Control | None:
                         size=14,
                         color=AppTheme.SUCCESS if is_ok else AppTheme.ERROR,
                     ),
-                    ft.Text(s.get("created_at", "")[:19], size=11, color=ft.Colors.GREY_500),
-                    ft.Text(f"Сессия #{s.get('session_id', '')[:8]}", size=12, weight=ft.FontWeight.W_500),
-                    ft.Text(f"{s.get('total_rows', 0)} строк", size=12, font_family="JetBrains Mono"),
+                    ft.Text(time_str, size=11, color=ft.Colors.GREY_500),
+                    ft.Text(label, size=12, weight=ft.FontWeight.W_500),
+                    ft.Text(metric_str, size=12, font_family="JetBrains Mono"),
                     status_badge(
-                        "Успешно" if is_ok else status_text,
+                        badge_text,
                         status_type="success" if is_ok else "error",
                         dark_mode=state.dark_mode,
                     ),
@@ -225,7 +243,7 @@ def _build_sessions_card(state: AppState) -> ft.Control | None:
         )
     return card_container(
         content=ft.Column(controls=session_rows, spacing=8),
-        title="Недавние сессии консолидации",
+        title="Недавние сессии и отчеты" if not recent_sessions else "Недавние сессии консолидации",
         icon=ft.Icons.HISTORY,
     )
 

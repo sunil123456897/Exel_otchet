@@ -48,7 +48,7 @@ def test_match_candidate_initialization_and_coercion() -> None:
     assert c2.amount == Decimal("2500.75")
 
     # Frozen immutability
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         c1.identifier = "New Name"  # type: ignore[misc]
 
 

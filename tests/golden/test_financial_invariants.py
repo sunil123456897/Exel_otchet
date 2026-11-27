@@ -123,7 +123,7 @@ def test_input_row_order_does_not_change_output_multiset(logic: LogicService) ->
         assert len(out) == len(baseline), (
             f"row count drifted under permutation: {len(out)} vs {len(baseline)}"
         )
-        for a, b in zip(out, baseline):
+        for a, b in zip(out, baseline, strict=True):
             assert _stable_key(a) == _stable_key(b), (
                 f"output differs under permutation: {_stable_key(a)} vs {_stable_key(b)}"
             )

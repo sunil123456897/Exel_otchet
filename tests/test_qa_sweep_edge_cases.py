@@ -298,5 +298,5 @@ def test_rsch_period_progress_is_monotonic(tmp_path):
         time.sleep(0.02)
 
     # Прогресс монотонно не убывает (допускаем равенство — повторные 85.0).
-    for prev, cur in zip(progress_calls, progress_calls[1:]):
+    for prev, cur in zip(progress_calls[:-1], progress_calls[1:], strict=True):
         assert cur >= prev, f"Прогресс прыгнул назад: {prev} → {cur}"

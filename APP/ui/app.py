@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 from pathlib import Path
 import flet as ft
 
@@ -47,7 +48,7 @@ def _setup_page(page: ft.Page) -> None:
     page.spacing = 0
 
 
-def _setup_logging_and_toasts(page: ft.Page, state: AppState) -> None:
+def _setup_logging_and_toasts(page: ft.Page, state: AppState) -> logging.Handler:
     log_handler = _LogStreamHandler(state)
     log_handler.setFormatter(
         logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -68,6 +69,7 @@ def _setup_logging_and_toasts(page: ft.Page, state: AppState) -> None:
         page.show_dialog(snack)
 
     state.register_toast_handler(_show_toast)
+    return log_handler
 
 
 def main(page: ft.Page) -> None:
@@ -76,11 +78,24 @@ def main(page: ft.Page) -> None:
 
     state = AppState()
     AppTheme.apply_to_page(page, dark_mode=state.dark_mode)
-    _setup_logging_and_toasts(page, state)
+    log_handler = _setup_logging_and_toasts(page, state)
 
     bridge = BackendBridge(state)
-    page.on_close = lambda e: bridge.shutdown()
-    page.on_disconnect = lambda e: bridge.shutdown()
+    shutdown_lock = threading.Lock()
+    shutdown_done = False
+
+    def _on_shutdown(_e: object = None) -> None:
+        nonlocal shutdown_done
+        with shutdown_lock:
+            if shutdown_done:
+                return
+            shutdown_done = True
+        logging.getLogger().removeHandler(log_handler)
+        state.set_log_listener(None)
+        bridge.shutdown()
+
+    page.on_close = _on_shutdown
+    page.on_disconnect = _on_shutdown
 
     integrity_warn = bridge.get_integrity_warning()
     if integrity_warn:
@@ -90,6 +105,7 @@ def main(page: ft.Page) -> None:
     header_container = ft.Container()
     sidebar_container = ft.Container()
     status_bar_container = ft.Container()
+    refresh_lock = threading.RLock()
 
     def _on_toggle_theme() -> None:
         state.dark_mode = not state.dark_mode
@@ -101,18 +117,21 @@ def main(page: ft.Page) -> None:
         state.notify()
 
     def _refresh_ui() -> None:
-        header_container.content = build_header(
-            state, _on_toggle_theme, on_show_shortcuts=lambda: show_shortcuts_dialog(page)
-        )
-        sidebar_container.content = build_sidebar(state, _on_nav_change)
-        content_area.content = render_view_for_index(state.active_nav_index, state, bridge, page)
-        status_bar_container.content = build_status_bar(
-            state,
-            on_cancel=lambda: state.request_cancel(),
-            on_open_file=lambda p: bridge.open_file(p),
-            on_open_folder=lambda p: bridge.open_folder(p),
-        )
-        page.update()
+        with refresh_lock:
+            if state.active_nav_index != 7:
+                state.set_log_listener(None)
+            header_container.content = build_header(
+                state, _on_toggle_theme, on_show_shortcuts=lambda: show_shortcuts_dialog(page)
+            )
+            sidebar_container.content = build_sidebar(state, _on_nav_change)
+            content_area.content = render_view_for_index(state.active_nav_index, state, bridge, page)
+            status_bar_container.content = build_status_bar(
+                state,
+                on_cancel=lambda: bridge.request_cancel(),
+                on_open_file=lambda p: bridge.open_file(p),
+                on_open_folder=lambda p: bridge.open_folder(p),
+            )
+            page.update()
 
     state.add_listener(_refresh_ui)
 

@@ -230,7 +230,7 @@ def parse_and_validate_row_date(
                 original_value=d,
             )
         except Exception:
-            pass
+            logger.debug("record_loss failed for future date %s", d, exc_info=True)
         return None
 
     return d_str, dt

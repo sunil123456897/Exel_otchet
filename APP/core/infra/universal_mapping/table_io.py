@@ -163,71 +163,74 @@ def _inspect_csv(path: Path) -> Tuple[List[str], List[str], List[Dict[str, Any]]
     return ["Лист 1"], headers, sample_rows
 
 
+def _extract_headers_and_sample(
+    raw_rows: List[List[Any]], header_idx: int
+) -> Tuple[List[str], List[Dict[str, Any]]]:
+    raw_headers = raw_rows[header_idx]
+    headers = [
+        str(h).strip() if (h is not None and str(h).strip()) else f"Колонка {i + 1}"
+        for i, h in enumerate(raw_headers)
+    ]
+    sample_rows = [
+        {headers[i]: r[i] if i < len(r) else "" for i in range(len(headers))}
+        for r in raw_rows[header_idx + 1 : header_idx + 6]
+    ]
+    return headers, sample_rows
+
+
+def _detect_best_header_row(raw_rows: List[List[Any]]) -> int:
+    best_idx = 0
+    max_valid = 0
+    for idx in range(min(6, len(raw_rows))):
+        valid_cells = sum(
+            1 for c in raw_rows[idx] if c is not None and str(c).strip() and not _is_pure_num(c)
+        )
+        if valid_cells > max_valid:
+            max_valid = valid_cells
+            best_idx = idx
+    return best_idx
+
+
+def _inspect_excel_calamine(
+    path: Path, sheet_name: Optional[str]
+) -> Tuple[List[str], List[str], List[Dict[str, Any]]]:
+    import python_calamine
+
+    workbook = python_calamine.CalamineWorkbook.from_path(str(path))
+    sheet_names = workbook.sheet_names
+    target_sheet = sheet_name if sheet_name in sheet_names else sheet_names[0]
+    raw_rows = workbook.get_sheet_by_name(target_sheet).to_python()
+    if not raw_rows:
+        return sheet_names, [], []
+    header_idx = _detect_best_header_row(raw_rows)
+    headers, sample_rows = _extract_headers_and_sample(raw_rows, header_idx)
+    return sheet_names, headers, sample_rows
+
+
+def _inspect_excel_openpyxl(
+    path: Path, sheet_name: Optional[str]
+) -> Tuple[List[str], List[str], List[Dict[str, Any]]]:
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        sheet_names = wb.sheetnames
+        target_sheet = sheet_name if sheet_name in sheet_names else sheet_names[0]
+        rows = [list(r) for r in wb[target_sheet].iter_rows(values_only=True)]
+        if not rows:
+            return sheet_names, [], []
+        header_idx = _detect_best_header_row(rows)
+        headers, sample_rows = _extract_headers_and_sample(rows, header_idx)
+        return sheet_names, headers, sample_rows
+    finally:
+        wb.close()
+
+
 def _inspect_excel(
     path: Path, sheet_name: Optional[str] = None
 ) -> Tuple[List[str], List[str], List[Dict[str, Any]]]:
     try:
-        import python_calamine
-
-        workbook = python_calamine.CalamineWorkbook.from_path(str(path))
-        sheet_names = workbook.sheet_names
-        target_sheet = sheet_name if sheet_name in sheet_names else sheet_names[0]
-        raw_rows = workbook.get_sheet_by_name(target_sheet).to_python()
-
-        best_header_idx = 0
-        max_valid_cells = 0
-        for idx in range(min(6, len(raw_rows))):
-            row = raw_rows[idx]
-            valid_cells = sum(
-                1 for c in row if c is not None and str(c).strip() and not _is_pure_num(c)
-            )
-            if valid_cells > max_valid_cells:
-                max_valid_cells = valid_cells
-                best_header_idx = idx
-
-        if not raw_rows:
-            return sheet_names, [], []
-
-        raw_headers = raw_rows[best_header_idx]
-        headers: List[str] = []
-        for i, h in enumerate(raw_headers):
-            h_str = str(h).strip() if h is not None else ""
-            headers.append(h_str if h_str else f"Колонка {i + 1}")
-
-        sample_rows: List[Dict[str, Any]] = []
-        for r in raw_rows[best_header_idx + 1 : best_header_idx + 6]:
-            sample_rows.append(
-                {headers[i]: r[i] if i < len(r) else "" for i in range(len(headers))}
-            )
-
-        return sheet_names, headers, sample_rows
+        return _inspect_excel_calamine(path, sheet_name)
     except Exception:
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        try:
-            sheet_names = wb.sheetnames
-            target_sheet = sheet_name if sheet_name in sheet_names else sheet_names[0]
-            ws = wb[target_sheet]
-            rows = list(ws.iter_rows(values_only=True))
-
-            if not rows:
-                return sheet_names, [], []
-
-            raw_headers_row = rows[0]
-            headers = [
-                str(h).strip() if h is not None else f"Колонка {i + 1}"
-                for i, h in enumerate(raw_headers_row)
-            ]
-            sample_rows = []
-            for sample_row in rows[1:6]:
-                sample_rows.append(
-                    {
-                        headers[i]: sample_row[i] if i < len(sample_row) else ""
-                        for i in range(len(headers))
-                    }
-                )
-            return sheet_names, headers, sample_rows
-        finally:
-            wb.close()
+        return _inspect_excel_openpyxl(path, sheet_name)
 
 
 def _matches_any_keyword(normalized_text: str, keywords: tuple[str, ...]) -> bool:
@@ -259,6 +262,25 @@ def auto_detect_columns(columns: List[str]) -> Dict[str, Optional[str]]:
     return detected
 
 
+def _read_excel_openpyxl_rows(path: Path, sheet_name: Optional[str]) -> List[Dict[str, Any]]:
+    wb_ox = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        if not wb_ox.sheetnames:
+            return []
+        target_sheet = sheet_name if sheet_name in wb_ox.sheetnames else wb_ox.sheetnames[0]
+        rows_ox = [list(r) for r in wb_ox[target_sheet].iter_rows(values_only=True)]
+        if not rows_ox:
+            return []
+        header_idx = _detect_best_header_row(rows_ox)
+        ox_headers, _ = _extract_headers_and_sample(rows_ox, header_idx)
+        return [
+            {ox_headers[i]: r_ox[i] if i < len(r_ox) else "" for i in range(len(ox_headers))}
+            for r_ox in rows_ox[header_idx + 1 :]
+        ]
+    finally:
+        wb_ox.close()
+
+
 def _read_excel_raw_rows(
     path: Path, sheet_name: Optional[str], headers: List[str]
 ) -> List[Dict[str, Any]]:
@@ -267,35 +289,20 @@ def _read_excel_raw_rows(
         import python_calamine
 
         wb_cal = python_calamine.CalamineWorkbook.from_path(str(path))
+        if not wb_cal.sheet_names:
+            return []
         target_sheet = sheet_name if sheet_name in wb_cal.sheet_names else wb_cal.sheet_names[0]
         raw_matrix = wb_cal.get_sheet_by_name(target_sheet).to_python()
+        if not raw_matrix:
+            return []
 
-        header_idx = 0
-        for idx in range(min(6, len(raw_matrix))):
-            valid_cells = sum(1 for c in raw_matrix[idx] if c is not None and str(c).strip())
-            if valid_cells >= len(headers) // 2:
-                header_idx = idx
-                break
+        header_idx = _detect_best_header_row(raw_matrix)
         return [
             {headers[i]: row[i] if i < len(row) else "" for i in range(len(headers))}
             for row in raw_matrix[header_idx + 1 :]
         ]
     except Exception:
-        wb_ox = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        try:
-            target_sheet = sheet_name if sheet_name in wb_ox.sheetnames else wb_ox.sheetnames[0]
-            ws_ox = wb_ox[target_sheet]
-            rows_ox = list(ws_ox.iter_rows(values_only=True))
-            ox_headers = [
-                str(h).strip() if h is not None else f"Колонка {i + 1}"
-                for i, h in enumerate(rows_ox[0])
-            ]
-            return [
-                {ox_headers[i]: r_ox[i] if i < len(r_ox) else "" for i in range(len(ox_headers))}
-                for r_ox in rows_ox[1:]
-            ]
-        finally:
-            wb_ox.close()
+        return _read_excel_openpyxl_rows(path, sheet_name)
 
 
 def _convert_row_to_universal(

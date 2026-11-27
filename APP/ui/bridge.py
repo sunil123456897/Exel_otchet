@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -46,6 +47,9 @@ class BackendBridge:
         self.state = state
         self.app_root = _APP_DIR
         self.config_path = self.app_root / "config.yaml"
+        self._op_lock = threading.Lock()
+        self._op_active: bool = False
+        self._op_completed: bool = False
 
         self.cfg_ctl: ConfigController
         self.app_ctl: AppController
@@ -62,24 +66,55 @@ class BackendBridge:
     def event_queue(self) -> WorkerEventQueue:
         return self.app_ctl.event_queue
 
+    def begin_ui_operation(self, operation_name: str) -> None:
+        """Mark UI operation active and reset single-completion guard."""
+        with self._op_lock:
+            self._op_active = True
+            self._op_completed = False
+        self.state.start_operation(operation_name)
+
+    def finish_ui_operation(
+        self,
+        success: bool,
+        message: str,
+        output_path: Optional[Path] = None,
+    ) -> None:
+        """Complete active UI operation exactly once (suppresses duplicate bus/callback events)."""
+        with self._op_lock:
+            if self._op_active:
+                if self._op_completed:
+                    return
+                self._op_completed = True
+        self.state.end_operation(
+            success=success,
+            message=message,
+            output_path=output_path,
+        )
+
+    def _handle_progress_event(self, event: PipelineProgressEvent) -> None:
+        pct = event.percentage * 100.0 if event.percentage <= 1.0 else event.percentage
+        self.state.update_progress(pct, file_info=event.current_file or "")
+        if event.message:
+            self.state.status_message = event.message
+        self.state.notify()
+
+    def _handle_status_event(self, event: StatusChangedEvent) -> None:
+        self.state.is_busy = event.is_busy
+        if event.operation_name:
+            self.state.current_operation_name = event.operation_name
+        if event.status_message:
+            self.state.status_message = event.status_message
+        self.state.notify()
+
     def _handle_worker_event(self, event: Any) -> None:
         if isinstance(event, PipelineProgressEvent):
-            pct = event.percentage * 100.0 if event.percentage <= 1.0 else event.percentage
-            self.state.update_progress(pct, file_info=event.current_file or "")
-            if event.message:
-                self.state.status_message = event.message
-            self.state.notify()
+            self._handle_progress_event(event)
         elif isinstance(event, LogMessageEvent):
             self.state.append_log(f"[{event.level}] {event.message}")
         elif isinstance(event, StatusChangedEvent):
-            self.state.is_busy = event.is_busy
-            if event.operation_name:
-                self.state.current_operation_name = event.operation_name
-            if event.status_message:
-                self.state.status_message = event.status_message
-            self.state.notify()
+            self._handle_status_event(event)
         elif isinstance(event, OperationCompletedEvent):
-            self.state.end_operation(
+            self.finish_ui_operation(
                 success=event.success,
                 message=event.message,
                 output_path=event.output_path,
@@ -132,7 +167,7 @@ class BackendBridge:
             "ivan": "Отчет Ивана",
         }.get(self.state.selected_curator, "Консолидация")
 
-        self.state.start_operation(f"Консолидация ({curator_title})")
+        self.begin_ui_operation(f"Консолидация ({curator_title})")
         execute_consolidation(self, self.state, curator)
 
     def run_rsch(self, sources: List[Path], output_dir: Optional[Path] = None) -> None:
@@ -144,7 +179,7 @@ class BackendBridge:
             self.state.show_toast("Выберите хотя бы один файл или папку РСЧ", "warning")
             return
 
-        self.state.start_operation("Сборка отчета РСЧ")
+        self.begin_ui_operation("Сборка отчета РСЧ")
         out_path = (
             output_dir or self.app_root / "output"
         ) / f"РСЧ_{self.state.target_date.strftime('%d.%m.%Y')}.xlsx"
@@ -158,7 +193,7 @@ class BackendBridge:
         if self.state.is_busy:
             return
 
-        self.state.start_operation("Сверка Master vs РСЧ")
+        self.begin_ui_operation("Сверка Master vs РСЧ")
         execute_reconciliation(self, self.state, master_paths, rsch_path, output_path)
 
     def get_all_aliases(self) -> List[Dict[str, Any]]:
@@ -369,7 +404,7 @@ class BackendBridge:
             self.state.show_toast("Операция уже выполняется", "warning")
             return
 
-        self.state.start_operation("Универсальная сверка таблиц")
+        self.begin_ui_operation("Универсальная сверка таблиц")
         import datetime as _dt_u
 
         ts = _dt_u.datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -120,8 +120,6 @@ _ALLOWLIST: dict[str, str] = {
     "APP/core/__init__.py:17": "mirror of __version__ for runtime fallback",
     # XOR license-key material — locked by TЗ section 3, must not change.
     "APP/core/license.py:41": "license XOR key material, not a displayed version",
-    # Architecture comment in a module docstring.
-    "APP/core/infra/utils_logging.py:3": "docstring mention of architecture version",
     # Manifest-shape example in updater_model docstring. Not a real version;
     # the actual version comes from the fetched manifest at runtime.
     # The line number shifts when the module header changes; allowlist
@@ -178,36 +176,34 @@ def test_no_drifting_version_literal_in_python(path: Path) -> None:
 
 
 def test_launcher_bat_derives_version_from_app_init() -> None:
-    """``ЗАПУСК.bat`` must read the version from ``APP/__init__.py``.
-
-    Before MR-0004 the BAT hard-coded ``v5.5`` and drifted from
-    ``APP.__version__ = "5.6"``. The BAT must now parse the version out
-    of ``APP/__init__.py`` via ``findstr``, and must not contain a
-    hard-coded ``vN.M`` literal in title or banner.
-    """
+    """``ЗАПУСК.bat`` must not hard-code drifting version literals."""
     if not LAUNCHER_BAT.exists():
         pytest.skip("ЗАПУСК.bat not present in this checkout")
 
     text = LAUNCHER_BAT.read_text(encoding="utf-8-sig", errors="replace")
+    active_lines = [
+        line
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("::") and not line.lstrip().lower().startswith("rem ")
+    ]
+    active_text = "\n".join(active_lines)
 
-    # 1) The BAT must reference APP/__init__.py as the version source.
-    assert "__init__.py" in text and "findstr" in text.lower(), (
-        "ЗАПУСК.bat must derive the version from APP/__init__.py via findstr, "
-        "not from a hard-coded literal."
+    # Active non-comment lines must either derive from __init__.py or defer to GUI ("see GUI").
+    derives_or_defers = (
+        ("__init__.py" in active_text and "findstr" in active_text.lower())
+        or "app_version=see gui" in active_text.lower()
+    )
+    assert derives_or_defers, (
+        "ЗАПУСК.bat must defer version display to GUI or read APP/__init__.py."
     )
 
-    # 2) The BAT must not carry a hard-coded ``vN.M`` literal in title/banner.
-    #    Lines that *read* the version (findstr) are allowed to mention the
-    #    field name; everything else must use %APP_VERSION%.
-    literal_lines = []
-    for line in text.splitlines():
-        if "findstr" in line.lower():
-            continue
-        if _DRIFTING_VERSION_RE.search(line):
-            literal_lines.append(line.strip())
-
+    literal_lines = [
+        line.strip()
+        for line in active_lines
+        if "findstr" not in line.lower() and _DRIFTING_VERSION_RE.search(line)
+    ]
     assert not literal_lines, (
         "ЗАПУСК.bat still contains hard-coded version literals:\n  "
         + "\n  ".join(literal_lines)
-        + "\nUse %APP_VERSION% (derived from APP/__init__.py) instead."
+        + "\nUse %APP_VERSION% or defer to GUI instead."
     )

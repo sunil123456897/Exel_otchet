@@ -74,7 +74,7 @@ def _run(cmd: list[str], cwd: Path | None = None, timeout: int = 600) -> tuple[i
     return r.returncode, r.stdout, r.stderr
 
 
-def _git_sha() -> dict[str, str]:
+def _git_sha() -> dict[str, Any]:
     rc, out, _ = _run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"])
     rc_br, br, _ = _run(["git", "-C", str(REPO_ROOT), "rev-parse", "--abbrev-ref", "HEAD"])
     rc_dirty, dirty_out, _ = _run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"])
@@ -242,7 +242,7 @@ def _pytest_full() -> dict[str, Any]:
     try:
         r = subprocess.run(
             cmd,
-            cwd=str(REPO_ROOT),
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -311,7 +311,7 @@ def _timing_measurements(python_exe: str) -> dict[str, Any]:
             "t=time.perf_counter(); import APP; "
             "print(f'import_APP_ms={(time.perf_counter()-t)*1000:.1f}')",
         ],
-        cwd=str(REPO_ROOT),
+        cwd=REPO_ROOT,
         timeout=30,
     )
     m = re.search(r"import_APP_ms=([\d.]+)", out)

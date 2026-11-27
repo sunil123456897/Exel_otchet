@@ -26,6 +26,7 @@ async def _pick_file_async(
     page: ft.Page,
     success_msg: str,
     error_prefix: str,
+    on_selected: Callable[[Path], None] | None = None,
 ) -> None:
     try:
         files = await picker.pick_files(
@@ -35,6 +36,8 @@ async def _pick_file_async(
         )
         if files and len(files) > 0 and files[0].path:
             path_val[0] = Path(files[0].path)
+            if on_selected is not None:
+                on_selected(path_val[0])
             text_control.value = str(path_val[0])
             page.update()
             state.show_toast(success_msg, "info")
@@ -48,15 +51,16 @@ def _execute_reconciliation(
     target_date: _dt.date,
     bridge: BackendBridge,
 ) -> None:
+    out_dir = bridge.app_root / "output"
     master_dict = {"Общий": master_path}
-    boris_out = Path("output/boris_report.xlsx")
-    ivan_out = Path("output/ivan_report.xlsx")
+    boris_out = out_dir / "boris_report.xlsx"
+    ivan_out = out_dir / "ivan_report.xlsx"
     if boris_out.exists():
         master_dict["Борис"] = boris_out
     if ivan_out.exists():
         master_dict["Иван"] = ivan_out
 
-    out_path = Path("output") / f"Сверка_{target_date.strftime('%d.%m.%Y')}.xlsx"
+    out_path = out_dir / f"Сверка_{target_date.strftime('%d.%m.%Y')}.xlsx"
     bridge.run_reconciliation(master_dict, rsch_path, out_path)
 
 
@@ -233,13 +237,21 @@ def _build_file_picker_card(
     )
     rsch_text = ft.Text(str(rsch_path_val[0]), size=12, weight=ft.FontWeight.W_500, no_wrap=True)
 
+    def _set_master_path(p: Path) -> None:
+        state.reconciliation_master_path = p
+
+    def _set_rsch_path(p: Path) -> None:
+        state.reconciliation_rsch_path = p
+
     def _use_latest_files() -> None:
         m, r = bridge.get_suggested_reconciliation_files()
         if m:
             master_path_val[0] = m
+            state.reconciliation_master_path = m
             master_text.value = str(m)
         if r:
             rsch_path_val[0] = r
+            state.reconciliation_rsch_path = r
             rsch_text.value = str(r)
         page.update()
         state.show_toast("Подставлены последние файлы отчетов из папки output/", "success")
@@ -272,6 +284,7 @@ def _build_file_picker_card(
             page,
             "Мастер-отчет выбран",
             "Ошибка выбора мастер-отчета",
+            _set_master_path,
         )
         if hasattr(page, "run_task")
         else None,
@@ -296,6 +309,7 @@ def _build_file_picker_card(
             page,
             "Файл РСЧ выбран",
             "Ошибка выбора файла РСЧ",
+            _set_rsch_path,
         )
         if hasattr(page, "run_task")
         else None,
@@ -342,8 +356,18 @@ def build_reconciliation_view(
     paths_cfg = bridge.get_paths_config()
     sugg_master, sugg_rsch = bridge.get_suggested_reconciliation_files()
 
-    initial_master = sugg_master or Path(paths_cfg.get("master_file", "Master_Report.xlsx"))
-    initial_rsch = sugg_rsch or Path("output/РСЧ.xlsx")
+    initial_master = (
+        state.reconciliation_master_path
+        or sugg_master
+        or Path(paths_cfg.get("master_file", "Master_Report.xlsx"))
+    )
+    initial_rsch = (
+        state.reconciliation_rsch_path
+        or sugg_rsch
+        or (bridge.app_root / "output" / "РСЧ.xlsx")
+    )
+    state.reconciliation_master_path = initial_master
+    state.reconciliation_rsch_path = initial_rsch
 
     master_path_val = [initial_master]
     rsch_path_val = [initial_rsch]

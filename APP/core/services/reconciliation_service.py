@@ -12,7 +12,7 @@ couples it to the consolidation core.
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
 from core.app.cancellation import cancel_message as _cancel_message
 from core.app.cancellation import is_cancelled as _is_cancelled
@@ -47,6 +47,7 @@ class ReconciliationService:
         selected_date: Any,
         on_complete: Callable[[bool, str, Optional[Path]], None],
         cancel_event: Optional[threading.Event] = None,
+        on_results: Optional[Callable[[Sequence[Mapping[str, Any]]], None]] = None,
     ) -> None:
         """Build a reconciliation report from already selected report and RSC files."""
 
@@ -68,6 +69,7 @@ class ReconciliationService:
                     rsch_file=Path(rsch_path),
                     output_path=Path(output_path),
                     start_date=date_str,
+                    end_date=date_str,
                 )
                 res = self._engine.reconcile(req, cancel_event=cancel_event)
                 if not res.success:
@@ -75,6 +77,8 @@ class ReconciliationService:
                         _cancel_message(on_complete, output_path)
                         return
                     raise ValueError(res.error or "Ошибка сверки отчетов")
+                if on_results is not None:
+                    on_results(res.items)
                 msg = (
                     f"Отчет расхождений собран: "
                     f"{res.matched_count} совпадений, "

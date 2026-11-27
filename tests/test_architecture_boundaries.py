@@ -57,6 +57,10 @@ def _read(path: Path) -> str:
 FORBIDDEN_DOMAIN_IMPORTS = [
     r"^\s*import\s+tkinter\b",
     r"^\s*from\s+tkinter\b",
+    r"^\s*import\s+flet\b",
+    r"^\s*from\s+flet\b",
+    r"^\s*import\s+ui\b",
+    r"^\s*from\s+ui\b",
     r"^\s*import\s+openpyxl\b",
     r"^\s*from\s+openpyxl\b",
     r"^\s*from\s+core\.ui\b",

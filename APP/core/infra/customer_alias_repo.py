@@ -191,7 +191,7 @@ class CustomerAliasRepository:
             try:
                 conn.rollback()
             except Exception:
-                pass
+                logger.debug("Rollback failed during add_alias", exc_info=True)
             if "UNIQUE" in str(e):
                 raise ValueError(f"Алиас '{master}' ↔ '{rsch}' уже существует") from e
             raise
@@ -210,6 +210,8 @@ class CustomerAliasRepository:
         rsch = rsch_customer.strip()
         if not master or not rsch:
             raise ValueError("И заказчик куратора, и заказчик РСЧ должны быть заполнены")
+        if master.lower() == rsch.lower():
+            raise ValueError("Заказчики идентичны — алиас не нужен")
         conn = self._conn_mgr.get_connection()
         try:
             conn.execute("BEGIN IMMEDIATE;")
@@ -226,7 +228,7 @@ class CustomerAliasRepository:
             try:
                 conn.rollback()
             except Exception:
-                pass
+                logger.debug("Rollback failed during update_alias", exc_info=True)
             if "UNIQUE" in str(e):
                 raise ValueError(f"Алиас '{master}' ↔ '{rsch}' уже существует (дубликат)") from e
             raise
@@ -247,7 +249,7 @@ class CustomerAliasRepository:
             try:
                 conn.rollback()
             except Exception:
-                pass
+                logger.debug("Rollback failed during delete_alias", exc_info=True)
             raise
         finally:
             conn.close()

@@ -130,6 +130,8 @@ class ConfigController:
         """
         payload = self.config if config is None else config
         with self._save_lock:
+            if config is not None:
+                self.config = config
             try:
                 atomic_save_yaml(self.config_path, payload, self.yaml)
                 # Restrict to owner-only read/write — see load_config.
@@ -290,7 +292,7 @@ class ConfigController:
             return False
         if p == r:
             return True
-        return p.startswith(r + "\\") or p.startswith(r + "/")
+        return p.startswith((r + "\\", r + "/"))
 
     @staticmethod
     def _is_effectively_absolute(path_str: str) -> bool:

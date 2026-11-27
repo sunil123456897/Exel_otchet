@@ -86,6 +86,46 @@ def _auth_headers(token: str | None) -> dict[str, str]:
 # ── network helpers ───────────────────────────────────────────────────
 
 
+def _format_http_error(e: urllib.error.HTTPError) -> str:
+    """Raise immediately on fatal auth/rate-limit codes; return retry message otherwise."""
+    if e.code == 403:
+        raise RuntimeError(
+            "GitHub refused the request (HTTP 403) — often a temporary rate limit. "
+            "Wait a few minutes and retry, or provide a token (.github_token / GITHUB_TOKEN)."
+        ) from e
+    if e.code == 401:
+        raise RuntimeError(
+            f"GitHub auth failed (HTTP {e.code}). Check .github_token or GITHUB_TOKEN."
+        ) from e
+    return f"HTTP {e.code}: {e.reason}"
+
+
+def _retry_sleep(attempt: int) -> None:
+    if attempt < MAX_RETRIES - 1:
+        time.sleep(RETRY_BACKOFF_SEC[min(attempt, len(RETRY_BACKOFF_SEC) - 1)])
+
+
+def _stream_and_verify(resp: Any, dest: Path) -> None:
+    expected_len = resp.headers.get("Content-Length")
+    with dest.open("wb") as f:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            f.write(chunk)
+    if expected_len is None:
+        return
+    try:
+        expected_size = int(expected_len)
+    except ValueError:
+        return
+    if dest.stat().st_size != expected_size:
+        raise RuntimeError(
+            f"download truncated: got {dest.stat().st_size} of "
+            f"{expected_size} bytes — re-run the update"
+        )
+
+
 def _urlopen_with_retry(
     url: str, headers: dict[str, str], *, timeout: int,
 ) -> bytes:
@@ -100,34 +140,13 @@ def _urlopen_with_retry(
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if resp.status >= 400:
-                    raise RuntimeError(
-                        f"HTTP {resp.status} fetching {url.split('?')[0]}"
-                    )
+                    raise RuntimeError(f"HTTP {resp.status} fetching {url.split('?')[0]}")
                 return bytes(resp.read())
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                # 401 = bad/missing credentials. 403 is frequently a transient
-                # rate limit (anonymous API/archive requests are throttled),
-                # not an auth problem — say so, so the operator retries instead
-                # of hunting for a token that isn't the issue.
-                if e.code == 403:
-                    raise RuntimeError(
-                        "GitHub refused the request (HTTP 403) — often a "
-                        "temporary rate limit. Wait a few minutes and retry, "
-                        "or provide a token (.github_token / GITHUB_TOKEN)."
-                    ) from e
-                raise RuntimeError(
-                    f"GitHub auth failed (HTTP {e.code}). "
-                    "Check .github_token or GITHUB_TOKEN."
-                ) from e
-            last_err = f"HTTP {e.code}: {e.reason}"
-        except (urllib.error.URLError, ssl.SSLError, TimeoutError) as e:
+            last_err = _format_http_error(e)
+        except (urllib.error.URLError, ssl.SSLError, TimeoutError, OSError) as e:
             last_err = f"{type(e).__name__}: {e}"
-        except OSError as e:
-            last_err = f"OSError: {e}"
-
-        if attempt < MAX_RETRIES - 1:
-            time.sleep(RETRY_BACKOFF_SEC[min(attempt, len(RETRY_BACKOFF_SEC) - 1)])
+        _retry_sleep(attempt)
     raise RuntimeError(f"network failed after {MAX_RETRIES} attempts: {last_err}")
 
 
@@ -142,45 +161,13 @@ def _download_file(
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if resp.status >= 400:
                     raise RuntimeError(f"HTTP {resp.status} downloading archive")
-                expected_len = resp.headers.get("Content-Length")
-                with dest.open("wb") as f:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-            # Guard against a truncated download: if the server advertised the
-            # size, the bytes on disk must match. A mid-stream disconnect can
-            # otherwise leave a short file that looks "downloaded" (the later
-            # self-referential SHA would even agree with it).
-            if expected_len is not None:
-                try:
-                    expected_size = int(expected_len)
-                except ValueError:
-                    expected_size = None
-                if expected_size is not None and dest.stat().st_size != expected_size:
-                    raise RuntimeError(
-                        f"download truncated: got {dest.stat().st_size} of "
-                        f"{expected_size} bytes — re-run the update"
-                    )
+                _stream_and_verify(resp, dest)
             return
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                if e.code == 403:
-                    raise RuntimeError(
-                        "GitHub refused the request (HTTP 403) — often a "
-                        "temporary rate limit. Wait a few minutes and retry, "
-                        "or provide a token (.github_token / GITHUB_TOKEN)."
-                    ) from e
-                raise RuntimeError(
-                    f"GitHub auth failed (HTTP {e.code}). "
-                    "Check .github_token or GITHUB_TOKEN."
-                ) from e
-            last_err = f"HTTP {e.code}: {e.reason}"
+            last_err = _format_http_error(e)
         except (urllib.error.URLError, ssl.SSLError, TimeoutError, OSError) as e:
             last_err = f"{type(e).__name__}: {e}"
-        if attempt < MAX_RETRIES - 1:
-            time.sleep(RETRY_BACKOFF_SEC[min(attempt, len(RETRY_BACKOFF_SEC) - 1)])
+        _retry_sleep(attempt)
     raise RuntimeError(f"download failed after {MAX_RETRIES} attempts: {last_err}")
 
 

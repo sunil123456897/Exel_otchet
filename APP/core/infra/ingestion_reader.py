@@ -224,6 +224,63 @@ class CalamineReader(HeaderDetectionMixin, RowProcessingMixin):
                 )
                 return
 
+    def _extract_rows_after_header(
+        self,
+        sheet: Any,
+        use_to_python: bool,
+        sheet_name: str,
+        f_path_abs: str,
+        file_basename: str,
+        sheet_date: str,
+        sheet_year_hint: Any,
+        best_header_idx: Optional[int],
+        best_col_map: Optional[Dict[str, int]],
+        best_structure_kind: Any,
+        best_structure_reason: Any,
+        all_rows: List[Dict[str, Any]],
+        *,
+        strict_io: bool,
+    ) -> None:
+        active_col_map = None
+        active_col_items: tuple[tuple[str, int], ...] = ()
+        amount_idx = None
+        commission_idx = None
+        total_idx = None
+        current_is_warning = False
+        current_warning_kind = None
+        current_warning_reason = None
+
+        for i, row in self._iter_sheet_rows_safe(sheet, use_to_python, sheet_name, strict_io=strict_io):
+            if not self._row_has_values(row):
+                continue
+            if not active_col_map:
+                header_state = self._activate_header_state(
+                    row, i, sheet_name, best_header_idx, best_col_map, best_structure_kind, best_structure_reason
+                )
+                if header_state:
+                    (
+                        active_col_map, active_col_items, amount_idx, commission_idx,
+                        total_idx, current_is_warning, current_warning_kind, current_warning_reason,
+                    ) = header_state
+                continue
+            if self._is_trash_row(row):
+                self._record_data_loss(
+                    source=f_path_abs, kind="trash_filter", reason="row matched trash keyword",
+                    row_index=i + 1, sheet=sheet_name,
+                )
+                continue
+            payload = self._build_data_row_payload(
+                row, i, sheet_name, f_path_abs, sheet_date, sheet_year_hint, active_col_items,
+                amount_idx, commission_idx, total_idx, current_is_warning,
+                current_warning_kind, current_warning_reason, file_basename,
+            )
+            if payload is None:
+                continue
+            try:
+                all_rows.append(payload)
+            except Exception as ve:
+                logger.debug(f"Row {i + 1} in {sheet_name} failed: {ve}")
+
     def _process_workbook_sheet(
         self,
         wb: CalamineWorkbook,
@@ -239,19 +296,14 @@ class CalamineReader(HeaderDetectionMixin, RowProcessingMixin):
     ) -> None:
         if self._should_skip_sheet(sheet_name):
             return
-
         sheet_date, sheet_year_hint = self._unpack_sheet_date_meta(sheet_name)
         if not sheet_date:
             logger.debug(f"Skipping sheet {sheet_name}: no date found")
             return
         if not sheet_date_matches_scope(
-            sheet_date,
-            target_date_str=target_date_str,
-            start_date_str=start_date_str,
-            end_date_str=end_date_str,
+            sheet_date, target_date_str=target_date_str, start_date_str=start_date_str, end_date_str=end_date_str
         ):
             return
-
         try:
             sheet = wb.get_sheet_by_name(sheet_name)
         except Exception as e:
@@ -260,100 +312,20 @@ class CalamineReader(HeaderDetectionMixin, RowProcessingMixin):
             logger.debug(f"Could not load sheet {sheet_name}: {e}")
             return
 
-        rows_sample, use_to_python = self._load_sheet_sample_rows(
-            sheet,
-            sheet_name,
-            strict_io=strict_io,
-        )
+        rows_sample, use_to_python = self._load_sheet_sample_rows(sheet, sheet_name, strict_io=strict_io)
         if not rows_sample:
             return
-
-        (
-            best_header_idx,
-            best_col_map,
-            best_structure_kind,
-            best_structure_reason,
-            standard_keys,
-            max_score,
-        ) = self._find_best_header_candidate(rows_sample, header_search_terms)
-
+        best_header_idx, best_col_map, best_structure_kind, best_structure_reason, standard_keys, max_score = (
+            self._find_best_header_candidate(rows_sample, header_search_terms)
+        )
         if not standard_keys:
             logger.debug(f"No headers found in sheet {sheet_name} (max score: {max_score})")
             return
 
-        active_col_map = None
-        active_col_items: tuple[tuple[str, int], ...] = ()
-        amount_idx = None
-        commission_idx = None
-        total_idx = None
-        current_is_warning = False
-        current_warning_kind = None
-        current_warning_reason = None
-
-        for i, row in self._iter_sheet_rows_safe(
-            sheet,
-            use_to_python,
-            sheet_name,
-            strict_io=strict_io,
-        ):
-            if not self._row_has_values(row):
-                continue
-
-            if not active_col_map:
-                header_state = self._activate_header_state(
-                    row,
-                    i,
-                    sheet_name,
-                    best_header_idx,
-                    best_col_map,
-                    best_structure_kind,
-                    best_structure_reason,
-                )
-                if header_state:
-                    (
-                        active_col_map,
-                        active_col_items,
-                        amount_idx,
-                        commission_idx,
-                        total_idx,
-                        current_is_warning,
-                        current_warning_kind,
-                        current_warning_reason,
-                    ) = header_state
-                continue
-
-            if self._is_trash_row(row):
-                self._record_data_loss(
-                    source=f_path_abs,
-                    kind="trash_filter",
-                    reason="row matched trash keyword",
-                    row_index=i + 1,
-                    sheet=sheet_name,
-                )
-                continue
-
-            payload = self._build_data_row_payload(
-                row,
-                i,
-                sheet_name,
-                f_path_abs,
-                sheet_date,
-                sheet_year_hint,
-                active_col_items,
-                amount_idx,
-                commission_idx,
-                total_idx,
-                current_is_warning,
-                current_warning_kind,
-                current_warning_reason,
-                file_basename,
-            )
-            if payload is None:
-                continue
-            try:
-                all_rows.append(payload)
-            except Exception as ve:
-                logger.debug(f"Row {i + 1} in {sheet_name} failed: {ve}")
+        self._extract_rows_after_header(
+            sheet, use_to_python, sheet_name, f_path_abs, file_basename, sheet_date, sheet_year_hint,
+            best_header_idx, best_col_map, best_structure_kind, best_structure_reason, all_rows, strict_io=strict_io,
+        )
 
     @staticmethod
     def _cleanup_temp_file(temp_file: Optional[str]) -> None:

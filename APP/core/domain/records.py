@@ -13,6 +13,39 @@ from typing import Any, Mapping, Optional
 from core.domain.normalization import parse_decimal
 
 
+def _parse_record_decimal(
+    data: Mapping[str, Any], *keys: str, default: str = "0.00"
+) -> Decimal:
+    for key in keys:
+        if key in data:
+            val = data.get(key)
+            if val is None or val == "":
+                return Decimal(default)
+            if isinstance(val, Decimal):
+                return val
+            try:
+                return parse_decimal(val, quantize_cents=True, default_zero=True)
+            except Exception:
+                return Decimal(default)
+    return Decimal(default)
+
+
+def _first_optional_str(data: Mapping[str, Any], *keys: str) -> Optional[str]:
+    for key in keys:
+        val = data.get(key)
+        if val is not None:
+            return str(val)
+    return None
+
+
+def _first_optional_int(data: Mapping[str, Any], *keys: str) -> Optional[int]:
+    for key in keys:
+        val = data.get(key)
+        if val is not None:
+            return int(val)
+    return None
+
+
 @dataclass(frozen=True)
 class ConsolidatedFinancialRecord:
     """Typed immutable domain record for curator consolidated financial rows."""
@@ -44,65 +77,34 @@ class ConsolidatedFinancialRecord:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ConsolidatedFinancialRecord:
         """Create a ConsolidatedFinancialRecord from a mapping."""
-
-        def _dec(key: str, default: str = "0.00") -> Decimal:
-            val = data.get(key)
-            if val is None or val == "":
-                return Decimal(default)
-            if isinstance(val, Decimal):
-                return val
-            try:
-                return parse_decimal(val, quantize_cents=True, default_zero=True)
-            except Exception:
-                return Decimal(default)
-
-        date_val = data.get("date") or data.get("Дата")
-        customer_val = (
-            data.get("customer")
-            or data.get("ЗАКАЗЧИК (название проекта, наименование ЮЛ)")
-            or data.get("ЗАКАЗЧИК")
-        )
-        contractor_val = (
-            data.get("contractor")
-            or data.get("ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)")
-            or data.get("ИСПОЛНИТЕЛЬ")
-        )
-        curator_val = data.get("curator") or data.get("Сотрудник") or data.get("Куратор")
-
         return cls(
-            date=str(date_val) if date_val is not None else None,
-            customer=str(customer_val) if customer_val is not None else None,
-            contractor=str(contractor_val) if contractor_val is not None else None,
-            amount=_dec("amount") if "amount" in data else _dec("сумма", "0.00"),
-            income=_dec("income") if "income" in data else _dec("сумма платежа ПРИХОД", "0.00"),
-            expense=_dec("expense") if "expense" in data else _dec("сумма платежа РАСХОД", "0.00"),
-            commission=_dec("commission") if "commission" in data else _dec("комиссия", "0.00"),
-            curator=str(curator_val) if curator_val is not None else None,
-            total=_dec("total") if "total" in data else _dec("ИТОГ", "0.00"),
-            transit_obligation=_dec("transit_obligation")
-            if "transit_obligation" in data
-            else _dec("ОТПРАВКА ТРАНЗИТНЫХ ОБЯЗАТЕЛЬСТВ", "0.00"),
-            percent_broker=_dec("percent_broker")
-            if "percent_broker" in data
-            else _dec("% посредника", "0.00"),
-            broker1=_dec("broker1") if "broker1" in data else _dec("посредник 1(кэш)", "0.00"),
-            broker2=_dec("broker2") if "broker2" in data else _dec("посредник 2", "0.00"),
-            percent_broker2=_dec("percent_broker2")
-            if "percent_broker2" in data
-            else _dec("% посредник 2", "0.00"),
-            exchange_rate=_dec("exchange_rate")
-            if "exchange_rate" in data
-            else _dec("курс", "0.00"),
-            currency_amount=_dec("currency_amount")
-            if "currency_amount" in data
-            else _dec("сумма в валюте", "0.00"),
+            date=_first_optional_str(data, "date", "Дата"),
+            customer=_first_optional_str(
+                data, "customer", "ЗАКАЗЧИК (название проекта, наименование ЮЛ)", "ЗАКАЗЧИК"
+            ),
+            contractor=_first_optional_str(
+                data, "contractor", "ИСПОЛНИТЕЛЬ (наименование ЮЛ, банк)", "ИСПОЛНИТЕЛЬ"
+            ),
+            amount=_parse_record_decimal(data, "amount", "сумма"),
+            income=_parse_record_decimal(data, "income", "сумма платежа ПРИХОД"),
+            expense=_parse_record_decimal(data, "expense", "сумма платежа РАСХОД"),
+            commission=_parse_record_decimal(data, "commission", "комиссия"),
+            curator=_first_optional_str(data, "curator", "Сотрудник", "Куратор"),
+            total=_parse_record_decimal(data, "total", "ИТОГ"),
+            transit_obligation=_parse_record_decimal(
+                data, "transit_obligation", "ОТПРАВКА ТРАНЗИТНЫХ ОБЯЗАТЕЛЬСТВ"
+            ),
+            percent_broker=_parse_record_decimal(data, "percent_broker", "% посредника"),
+            broker1=_parse_record_decimal(data, "broker1", "посредник 1(кэш)"),
+            broker2=_parse_record_decimal(data, "broker2", "посредник 2"),
+            percent_broker2=_parse_record_decimal(data, "percent_broker2", "% посредник 2"),
+            exchange_rate=_parse_record_decimal(data, "exchange_rate", "курс"),
+            currency_amount=_parse_record_decimal(data, "currency_amount", "сумма в валюте"),
             currency=str(data.get("currency") or data.get("валюта") or ""),
             filters=str(data.get("filters") or data.get("фильтры") or ""),
             source_file=str(data.get("source_file") or data.get("Источник") or "") or None,
             sheet_name=str(data.get("sheet_name") or data.get("_sheet_name") or "") or None,
-            row_index=int(data["row_index"])
-            if data.get("row_index") is not None
-            else (int(data["_row_index"]) if data.get("_row_index") is not None else None),
+            row_index=_first_optional_int(data, "row_index", "_row_index"),
             is_template_warning=bool(data.get("is_template_warning", False)),
             raw_data=dict(data),
         )
@@ -133,53 +135,36 @@ class RschStatementRecord:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> RschStatementRecord:
         """Create an RschStatementRecord from a mapping."""
-
-        def _dec(key: str, default: str = "0.00") -> Decimal:
-            val = data.get(key)
-            if val is None or val == "":
-                return Decimal(default)
-            if isinstance(val, Decimal):
-                return val
-            try:
-                return parse_decimal(val, quantize_cents=True, default_zero=True)
-            except Exception:
-                return Decimal(default)
-
-        date_val = data.get("date") or data.get("Дата")
-        account_val = data.get("account") or data.get("Счет")
-        customer_val = data.get("customer") or data.get("ЗАКАЗЧИК")
-        contractor_val = data.get("contractor") or data.get("Контрагент")
-        executor_val = data.get("executor") or data.get("ИСПОЛНИТЕЛЬ")
-        desc_val = data.get("description") or data.get("comment") or data.get("Комментарий")
-
-        inc = _dec("income") if "income" in data else _dec("Приход", "0.00")
-        exp = _dec("expense") if "expense" in data else _dec("Расход", "0.00")
-        amt = _dec("amount") if "amount" in data else (inc if inc != Decimal("0.00") else exp)
-        deb = _dec("debit") if "debit" in data else exp
-        crd = _dec("credit") if "credit" in data else inc
+        inc = _parse_record_decimal(data, "income", "Приход")
+        exp = _parse_record_decimal(data, "expense", "Расход")
+        amt = (
+            _parse_record_decimal(data, "amount")
+            if "amount" in data
+            else (inc if inc != Decimal("0.00") else exp)
+        )
+        deb = _parse_record_decimal(data, "debit") if "debit" in data else exp
+        crd = _parse_record_decimal(data, "credit") if "credit" in data else inc
 
         return cls(
-            date=str(date_val) if date_val is not None else None,
-            account=str(account_val) if account_val is not None else None,
-            customer=str(customer_val) if customer_val is not None else None,
+            date=_first_optional_str(data, "date", "Дата"),
+            account=_first_optional_str(data, "account", "Счет"),
+            customer=_first_optional_str(data, "customer", "ЗАКАЗЧИК"),
             amount=amt,
             debit=deb,
             credit=crd,
-            description=str(desc_val) if desc_val is not None else None,
+            description=_first_optional_str(data, "description", "comment", "Комментарий"),
             source_file=str(
                 data.get("source_file") or data.get("source_path") or data.get("source") or ""
             )
             or None,
             sheet_name=str(data.get("sheet_name") or data.get("source_sheet") or "") or None,
-            row_index=int(data["row_index"])
-            if data.get("row_index") is not None
-            else (int(data["source_row"]) if data.get("source_row") is not None else None),
-            contractor=str(contractor_val) if contractor_val is not None else None,
-            executor=str(executor_val) if executor_val is not None else None,
+            row_index=_first_optional_int(data, "row_index", "source_row"),
+            contractor=_first_optional_str(data, "contractor", "Контрагент"),
+            executor=_first_optional_str(data, "executor", "ИСПОЛНИТЕЛЬ"),
             income=inc,
             expense=exp,
-            commission=_dec("commission") if "commission" in data else _dec("Комиссия", "0.00"),
-            total=_dec("total") if "total" in data else _dec("ИТОГ", "0.00"),
+            commission=_parse_record_decimal(data, "commission", "Комиссия"),
+            total=_parse_record_decimal(data, "total", "ИТОГ"),
             raw_data=dict(data),
         )
 

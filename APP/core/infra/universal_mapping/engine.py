@@ -21,7 +21,6 @@ from core.infra.universal_mapping.model import (
     UniversalComparisonResult,
     UniversalRow,
     _normalize_token,
-    _string_similarity,
 )
 
 
@@ -38,65 +37,6 @@ def _build_hash_indices_for_b(
         if norm_b:
             norm_name_to_b_idx[norm_b].append(idx_b)
     return id_to_b_idx, norm_name_to_b_idx
-
-
-def _find_exact_match(
-    r_a: UniversalRow,
-    rows_b: List[UniversalRow],
-    id_to_b_idx: Dict[str, List[int]],
-    norm_name_to_b_idx: Dict[str, List[int]],
-    used_b_indices: set[int],
-    tol_dec: Decimal,
-) -> Optional[int]:
-    """Match row_a with row_b using exact ID or exact normalized name + amount."""
-    # 1. Fast lookup by ID
-    if r_a.id_val:
-        for idx_b in id_to_b_idx.get(r_a.id_val.lower(), []):
-            if idx_b not in used_b_indices:
-                if abs(r_a.amount_val - rows_b[idx_b].amount_val) <= tol_dec:
-                    return idx_b
-
-    # 2. Fast lookup by Normalized Name
-    norm_a = _normalize_token(r_a.name_val)
-    if norm_a:
-        for idx_b in norm_name_to_b_idx.get(norm_a, []):
-            if idx_b not in used_b_indices:
-                if abs(r_a.amount_val - rows_b[idx_b].amount_val) <= tol_dec:
-                    return idx_b
-
-    return None
-
-
-def _find_fuzzy_match(
-    r_a: UniversalRow,
-    rows_b: List[UniversalRow],
-    used_b_indices: set[int],
-    tol_dec: Decimal,
-    alias_repo: Optional[CustomerAliasRepository],
-) -> tuple[Optional[int], float]:
-    """Find best fuzzy name match within amount tolerance."""
-    best_b_idx: Optional[int] = None
-    best_score = 0.0
-
-    for idx_b, r_b in enumerate(rows_b):
-        if idx_b in used_b_indices:
-            continue
-        if abs(r_a.amount_val - r_b.amount_val) > tol_dec:
-            continue
-
-        is_alias = bool(
-            alias_repo
-            and r_a.name_val
-            and r_b.name_val
-            and alias_repo.is_alias(r_a.name_val, r_b.name_val)
-        )
-        sim = 1.0 if is_alias else _string_similarity(r_a.name_val, r_b.name_val)
-
-        if (is_alias or sim >= 0.75) and sim > best_score:
-            best_score = sim
-            best_b_idx = idx_b
-
-    return best_b_idx, best_score
 
 
 def _find_discrepancy_match(

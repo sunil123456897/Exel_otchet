@@ -243,7 +243,7 @@ def main() -> int:
         fetch_fn=fetch_fn,
     )
 
-    launched = {"path": None}
+    launched: dict[str, Path | None] = {"path": None}
 
     def launch_fn(version_dir: Path) -> None:
         launched["path"] = version_dir

@@ -1,10 +1,9 @@
 """Path-scrubbing and file-label helpers.
 
 Pure text utilities with no Tk, DB, or filesystem dependencies. Lives
-in ``core.shared`` so that both the domain layer (e.g.
-``core.domain.data_loss_log``) and the infra layer (e.g.
-``core.infra.utils_logging``) can import it without creating a
-cross-layer dependency (TD-007).
+in ``core.shared`` so that domain code (e.g.
+``core.domain.data_loss_log``) and infra helpers can import it without
+creating a cross-layer dependency (TD-007).
 
 ``scrub_path`` redacts Windows user names and SMB server/share names
 from a string so that log lines do not leak PII.

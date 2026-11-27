@@ -176,13 +176,10 @@ def _cell_value_type(v: Any) -> str:
     if isinstance(v, (int, float)):
         return "number"
     # Decimal imported by openpyxl on read is rare; treat as number too.
-    try:
-        from decimal import Decimal
+    from decimal import Decimal
 
-        if isinstance(v, Decimal):
-            return "number"
-    except Exception:  # pragma: no cover
-        pass
+    if isinstance(v, Decimal):
+        return "number"
     if isinstance(v, str):
         # Distinguish a formula string from a literal string only if the
         # caller stored it that way. openpyxl keeps formulas as strings

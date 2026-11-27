@@ -184,6 +184,7 @@ def execute_auto_reconciliation_day_task(
                 rsch_file=rsch_output,
                 output_path=output_path_resolved,
                 start_date=date_suffix,
+                end_date=date_suffix,
             )
             r_res = recon_engine.reconcile(r_req, cancel_event=cancel_event)
             if not r_res.success:

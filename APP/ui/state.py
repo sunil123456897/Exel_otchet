@@ -49,6 +49,8 @@ class AppState:
 
         # RSCH & Reconciliation
         self.rsch_sources: List[Path] = []
+        self.reconciliation_master_path: Optional[Path] = None
+        self.reconciliation_rsch_path: Optional[Path] = None
         self.reconciliation_results: List[Dict[str, Any]] = []
         self.pending_alias_master: str = ""
         self.pending_alias_rsch: str = ""
@@ -58,6 +60,8 @@ class AppState:
         self.universal_file_b: Optional[Path] = None
         self.universal_sheet_a: Optional[str] = None
         self.universal_sheet_b: Optional[str] = None
+        self.universal_sheets_a: List[str] = ["Лист 1"]
+        self.universal_sheets_b: List[str] = ["Лист 1"]
         self.universal_cols_a: List[str] = []
         self.universal_cols_b: List[str] = []
         self.universal_map_name_a: Optional[str] = None
@@ -66,11 +70,14 @@ class AppState:
         self.universal_map_amount_b: Optional[str] = None
         self.universal_map_id_a: Optional[str] = None
         self.universal_map_id_b: Optional[str] = None
+        self.universal_map_date_a: Optional[str] = None
+        self.universal_map_date_b: Optional[str] = None
         self.universal_tolerance: str = "0.00"
         self.universal_last_result: Optional[Any] = None
 
         # Callbacks for UI updates
         self._listeners: List[Callable[[], None]] = []
+        self._log_listeners: List[Callable[[], None]] = []
         self._toast_handlers: List[Callable[[str, str], None]] = []
 
     def add_listener(self, listener: Callable[[], None]) -> None:
@@ -94,6 +101,22 @@ class AppState:
             except Exception as e:
                 logging.debug("Error in state listener: %s", e)
 
+    def add_log_listener(self, listener: Callable[[], None]) -> None:
+        """Register a lightweight callback fired only when logs change."""
+        with self._lock:
+            if listener not in self._log_listeners:
+                self._log_listeners.append(listener)
+
+    def remove_log_listener(self, listener: Callable[[], None]) -> None:
+        with self._lock:
+            if listener in self._log_listeners:
+                self._log_listeners.remove(listener)
+
+    def set_log_listener(self, listener: Optional[Callable[[], None]]) -> None:
+        """Replace active log viewer listener cleanly without leaking old closures."""
+        with self._lock:
+            self._log_listeners = [listener] if listener is not None else []
+
     def register_toast_handler(self, handler: Callable[[str, str], None]) -> None:
         with self._lock:
             self._toast_handlers.append(handler)
@@ -106,7 +129,7 @@ class AppState:
             try:
                 handler(message, level)
             except Exception:
-                pass
+                logging.debug("Toast handler failed", exc_info=True)
 
     # ── Quick Date Helpers ─────────────────────────────────────
 
@@ -126,9 +149,7 @@ class AppState:
         """Set target date to the most recent Friday (useful on Monday mornings)."""
         today = _dt.date.today()
         offset = (today.weekday() - 4) % 7
-        if offset == 0 and today.weekday() == 4:
-            offset = 7
-        elif offset == 0:
+        if offset == 0:
             offset = 7
         self.period_mode = False
         self.target_date = today - _dt.timedelta(days=offset)
@@ -237,4 +258,9 @@ class AppState:
             self.recent_logs.append(text)
             if len(self.recent_logs) > 500:
                 self.recent_logs = self.recent_logs[-500:]
-        self.notify()
+            log_listeners = list(self._log_listeners)
+        for listener in log_listeners:
+            try:
+                listener()
+            except Exception as e:
+                logging.debug("Error in log listener: %s", e)

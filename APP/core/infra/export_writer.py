@@ -111,7 +111,7 @@ class MasterWriter(IExporter):
             try:
                 wb.close()
             except Exception:
-                pass
+                logger.debug("Failed to close workbook during save", exc_info=True)
 
     def _save_workbook_inner(self, wb: Workbook, path: Optional[str] = None) -> bool:
         _reorder_workbook_sheets(wb)
@@ -346,7 +346,7 @@ class MasterWriter(IExporter):
                 try:
                     wb.close()
                 except Exception:
-                    pass
+                    logger.debug("Failed to close owned workbook", exc_info=True)
 
     def write_empty_daily_report(
         self,
@@ -377,7 +377,7 @@ class MasterWriter(IExporter):
             try:
                 wb.close()
             except Exception:
-                pass
+                logger.debug("Failed to close empty daily report workbook", exc_info=True)
 
     def write_report(
         self,
@@ -407,7 +407,14 @@ class MasterWriter(IExporter):
             if wb is None:
                 return False
             try:
-                for d_str, rows in sorted(dbd.items()):
+                def _date_sort_key(date_key: str) -> tuple[int, int, int, int, str]:
+                    try:
+                        parsed_dt = datetime.strptime(date_key, "%d.%m.%Y")
+                        return (0, parsed_dt.year, parsed_dt.month, parsed_dt.day, date_key)
+                    except ValueError:
+                        return (1, 9999, 99, 99, date_key)
+
+                for d_str, rows in sorted(dbd.items(), key=lambda kv: _date_sort_key(kv[0])):
                     try:
                         dt = datetime.strptime(d_str, "%d.%m.%Y")
                         self.write_daily_data(
@@ -425,7 +432,7 @@ class MasterWriter(IExporter):
                 try:
                     wb.close()
                 except Exception:
-                    pass
+                    logger.debug("Failed to close report workbook", exc_info=True)
         except Exception as e:
             logger.error(f"Write error: {e}")
             return False

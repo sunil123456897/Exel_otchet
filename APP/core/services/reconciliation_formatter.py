@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import os
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -61,13 +62,44 @@ def candidates_from_records(
     return candidates
 
 
-def _detect_rsch_sheet_header(data: List[List[Any]]) -> tuple[Optional[int], Dict[str, int]]:
+_RSCH_HEADER_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("date", ("дата", "число")),
+    ("customer", ("клиент", "заказчик", "проект")),
+    ("contractor", ("контрагент",)),
+    ("income", ("приход",)),
+    ("expense", ("расход",)),
+    ("executor", ("исполнитель", "куратор")),
+    ("comment", ("коммент",)),
+    ("account", ("р/с", "счет")),
+)
+
+_MASTER_HEADER_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("customer", ("клиент", "заказчик", "проект")),
+    ("executor", ("исполнитель", "сотрудник")),
+    ("income", ("приход",)),
+    ("expense", ("расход",)),
+    ("source", ("источник",)),
+)
+
+
+def _row_has_required_groups(
+    row_norm: Sequence[str], group_a: tuple[str, ...], group_b: tuple[str, ...]
+) -> bool:
+    has_a = any(any(tok in cell for tok in group_a) for cell in row_norm)
+    has_b = any(any(tok in cell for tok in group_b) for cell in row_norm)
+    return has_a and has_b
+
+
+def _detect_sheet_header(
+    data: List[List[Any]],
+    required_a: tuple[str, ...],
+    required_b: tuple[str, ...],
+    rules: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[Optional[int], Dict[str, int]]:
     header_idx = None
     for r in range(min(len(data), 30)):
         row_norm = [normalize_text(c) for c in data[r] if c is not None]
-        if any("дата" in c or "число" in c for c in row_norm) and any(
-            "приход" in c or "расход" in c for c in row_norm
-        ):
+        if _row_has_required_groups(row_norm, required_a, required_b):
             header_idx = r
             break
     if header_idx is None:
@@ -78,23 +110,22 @@ def _detect_rsch_sheet_header(data: List[List[Any]]) -> tuple[Optional[int], Dic
     for idx, h in enumerate(headers):
         if not h:
             continue
-        if "дата" in h or "число" in h:
-            col_map.setdefault("date", idx)
-        elif "клиент" in h or "заказчик" in h or "проект" in h:
-            col_map.setdefault("customer", idx)
-        elif "контрагент" in h:
-            col_map.setdefault("contractor", idx)
-        elif "приход" in h:
-            col_map.setdefault("income", idx)
-        elif "расход" in h:
-            col_map.setdefault("expense", idx)
-        elif "исполнитель" in h or "куратор" in h:
-            col_map.setdefault("executor", idx)
-        elif "коммент" in h:
-            col_map.setdefault("comment", idx)
-        elif "р/с" in h or "счет" in h:
-            col_map.setdefault("account", idx)
+        for key, tokens in rules:
+            if any(tok in h for tok in tokens):
+                col_map.setdefault(key, idx)
+                break
     return header_idx, col_map
+
+
+def _detect_rsch_sheet_header(data: List[List[Any]]) -> tuple[Optional[int], Dict[str, int]]:
+    return _detect_sheet_header(data, ("дата", "число"), ("приход", "расход"), _RSCH_HEADER_RULES)
+
+
+def _get_cell(raw_row: Sequence[Any], col_map: Mapping[str, int], key: str) -> Any:
+    idx = col_map.get(key)
+    if idx is None or idx < 0 or idx >= len(raw_row):
+        return None
+    return raw_row[idx]
 
 
 def _extract_rsch_candidate(
@@ -107,28 +138,23 @@ def _extract_rsch_candidate(
 ) -> Optional[MatchCandidate]:
     if not raw_row or not any(raw_row):
         return None
-    d_val = raw_row[col_map["date"]] if "date" in col_map else None
+    d_val = _get_cell(raw_row, col_map, "date")
     d_obj = parse_date_soft(d_val)
-    if start_d and end_d and d_obj and not (start_d <= d_obj <= end_d):
-        return None
+    if d_obj is not None:
+        if start_d is not None and d_obj < start_d:
+            return None
+        if end_d is not None and d_obj > end_d:
+            return None
 
-    inc = (
-        parse_decimal(raw_row[col_map["income"]], quantize_cents=True, default_zero=True)
-        if "income" in col_map
-        else Decimal("0.00")
-    )
-    exp = (
-        parse_decimal(raw_row[col_map["expense"]], quantize_cents=True, default_zero=True)
-        if "expense" in col_map
-        else Decimal("0.00")
-    )
+    inc = parse_decimal(_get_cell(raw_row, col_map, "income"), quantize_cents=True, default_zero=True)
+    exp = parse_decimal(_get_cell(raw_row, col_map, "expense"), quantize_cents=True, default_zero=True)
     amt = inc if inc != Decimal("0.00") else -abs(exp)
 
-    cust = str(raw_row[col_map["customer"]] or "").strip() if "customer" in col_map else ""
-    contr = str(raw_row[col_map["contractor"]] or "").strip() if "contractor" in col_map else ""
-    exec_name = str(raw_row[col_map["executor"]] or "").strip() if "executor" in col_map else ""
-    acct = str(raw_row[col_map["account"]] or "").strip() if "account" in col_map else ""
-    comm = str(raw_row[col_map["comment"]] or "").strip() if "comment" in col_map else ""
+    cust = str(_get_cell(raw_row, col_map, "customer") or "").strip()
+    contr = str(_get_cell(raw_row, col_map, "contractor") or "").strip()
+    exec_name = str(_get_cell(raw_row, col_map, "executor") or "").strip()
+    acct = str(_get_cell(raw_row, col_map, "account") or "").strip()
+    comm = str(_get_cell(raw_row, col_map, "comment") or "").strip()
 
     ident = cust or contr or exec_name
     return MatchCandidate(
@@ -152,8 +178,9 @@ def collect_rsch_candidates_from_file(
     rsch_path: Path,
     start_d: Optional[datetime.date] = None,
     end_d: Optional[datetime.date] = None,
+    drive_letters: tuple[str, ...] = ("Q", "Z"),
 ) -> List[MatchCandidate]:
-    local_path, _ = get_local_copy(str(rsch_path), drive_letters=("Q", "Z"))
+    local_path, tmp_cleanup = get_local_copy(str(rsch_path), drive_letters=drive_letters)
     p = Path(local_path)
     candidates: List[MatchCandidate] = []
     try:
@@ -172,37 +199,19 @@ def collect_rsch_candidates_from_file(
     except Exception as exc:
         logger.warning("Error reading RSCH file %s: %s", rsch_path, exc)
         record_loss(source=str(rsch_path), kind="reconciliation_rsch_read_error", reason=str(exc))
+    finally:
+        if tmp_cleanup and os.path.exists(tmp_cleanup):
+            try:
+                os.remove(tmp_cleanup)
+            except OSError:
+                logger.debug("Could not remove temp RSCH copy %s", tmp_cleanup, exc_info=True)
     return candidates
 
 
 def _detect_master_sheet_header(data: List[List[Any]]) -> tuple[Optional[int], Dict[str, int]]:
-    header_idx = None
-    for r in range(min(len(data), 30)):
-        row_norm = [normalize_text(c) for c in data[r] if c is not None]
-        if any("заказчик" in c or "клиент" in c or "проект" in c for c in row_norm) and any(
-            "приход" in c or "расход" in c for c in row_norm
-        ):
-            header_idx = r
-            break
-    if header_idx is None:
-        return None, {}
-
-    headers = [normalize_text(c) for c in data[header_idx]]
-    col_map: Dict[str, int] = {}
-    for idx, h in enumerate(headers):
-        if not h:
-            continue
-        if "клиент" in h or "заказчик" in h or "проект" in h:
-            col_map.setdefault("customer", idx)
-        elif "исполнитель" in h or "сотрудник" in h:
-            col_map.setdefault("executor", idx)
-        elif "приход" in h:
-            col_map.setdefault("income", idx)
-        elif "расход" in h:
-            col_map.setdefault("expense", idx)
-        elif "источник" in h:
-            col_map.setdefault("source", idx)
-    return header_idx, col_map
+    return _detect_sheet_header(
+        data, ("заказчик", "клиент", "проект"), ("приход", "расход"), _MASTER_HEADER_RULES
+    )
 
 
 def _extract_master_candidate(
@@ -214,21 +223,13 @@ def _extract_master_candidate(
 ) -> Optional[MatchCandidate]:
     if not raw_row or not any(raw_row):
         return None
-    inc = (
-        parse_decimal(raw_row[col_map["income"]], quantize_cents=True, default_zero=True)
-        if "income" in col_map
-        else Decimal("0.00")
-    )
-    exp = (
-        parse_decimal(raw_row[col_map["expense"]], quantize_cents=True, default_zero=True)
-        if "expense" in col_map
-        else Decimal("0.00")
-    )
+    inc = parse_decimal(_get_cell(raw_row, col_map, "income"), quantize_cents=True, default_zero=True)
+    exp = parse_decimal(_get_cell(raw_row, col_map, "expense"), quantize_cents=True, default_zero=True)
     amt = inc if inc != Decimal("0.00") else -abs(exp)
 
-    cust = str(raw_row[col_map["customer"]] or "").strip() if "customer" in col_map else ""
-    exec_name = str(raw_row[col_map["executor"]] or "").strip() if "executor" in col_map else ""
-    src_val = str(raw_row[col_map["source"]] or "").strip() if "source" in col_map else ""
+    cust = str(_get_cell(raw_row, col_map, "customer") or "").strip()
+    exec_name = str(_get_cell(raw_row, col_map, "executor") or "").strip()
+    src_val = str(_get_cell(raw_row, col_map, "source") or "").strip()
 
     ident = cust or exec_name
     return MatchCandidate(
@@ -249,8 +250,9 @@ def _extract_master_candidate(
 def collect_master_candidates_from_file(
     master_path: Path,
     curator_name: str,
+    drive_letters: tuple[str, ...] = ("Q", "Z"),
 ) -> List[MatchCandidate]:
-    local_path, _ = get_local_copy(str(master_path), drive_letters=("Q", "Z"))
+    local_path, tmp_cleanup = get_local_copy(str(master_path), drive_letters=drive_letters)
     p = Path(local_path)
     candidates: List[MatchCandidate] = []
     try:
@@ -271,6 +273,12 @@ def collect_master_candidates_from_file(
         record_loss(
             source=str(master_path), kind="reconciliation_master_read_error", reason=str(exc)
         )
+    finally:
+        if tmp_cleanup and os.path.exists(tmp_cleanup):
+            try:
+                os.remove(tmp_cleanup)
+            except OSError:
+                logger.debug("Could not remove temp Master copy %s", tmp_cleanup, exc_info=True)
     return candidates
 
 
@@ -369,6 +377,6 @@ def build_reconciliation_sheet_spec(
         name=sheet_name,
         headers=list(RECONCILIATION_HEADERS),
         rows=sheet_rows,
-        total_columns=[5, 8, 9],
+        total_columns=[4, 7, 8],
     )
     return spec, matched_count, discrepancies, unmapped_count

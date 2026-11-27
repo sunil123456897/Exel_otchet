@@ -65,6 +65,38 @@ def _score_executor(master_executor: str, rsch_executor: str) -> float:
     return 0.0
 
 
+_SUBSTRING_MIN_LEN = 6
+
+
+def _has_alias_candidate(alias_repo: Optional[Any], master_customer: str, candidate: str) -> bool:
+    if alias_repo is None or getattr(alias_repo, "is_alias", None) is None:
+        return False
+    try:
+        return bool(alias_repo.is_alias(master_customer, candidate))
+    except Exception:
+        _log.debug("Alias check failed for %r vs %r", master_customer, candidate, exc_info=True)
+        return False
+
+
+def _score_by_token_overlap(
+    master_tokens: set[str], cand_tokens: set[str], master_norm: str, cand_norm: str
+) -> float:
+    if _token_substring_match(master_tokens, cand_tokens):
+        return 38.0
+    if master_tokens and cand_tokens:
+        master_text = " ".join(master_tokens)
+        if any(len(ct) >= 4 and ct in master_text for ct in cand_tokens):
+            return 35.0
+    j = _jaccard_similarity(master_tokens, cand_tokens)
+    if j >= 0.3:
+        return 35.0 * j
+    if master_norm and cand_norm:
+        r = SequenceMatcher(None, master_norm, cand_norm).ratio()
+        if r >= 0.6:
+            return 30.0 * r
+    return 0.0
+
+
 def _score_single_candidate(
     candidate: str,
     master_customer: str,
@@ -75,52 +107,26 @@ def _score_single_candidate(
 ) -> float:
     if not candidate:
         return 0.0
-
-    if alias_repo is not None and getattr(alias_repo, "is_alias", None) is not None:
-        try:
-            if alias_repo.is_alias(master_customer, candidate):
-                return 50.0
-        except Exception:
-            pass
+    if _has_alias_candidate(alias_repo, master_customer, candidate):
+        return 50.0
 
     cand_norm = _normalize_text(candidate)
     cand_canon = _canonical_match_text(candidate)
-    cand_tokens = _text_tokens(candidate)
-
     if master_canon and master_canon == cand_canon:
         return 50.0
-
     if master_norm and cand_norm and (master_norm in cand_norm or cand_norm in master_norm):
         return 45.0
 
     mast_comp = _compact_text(master_customer)
     cand_comp = _compact_text(candidate)
     if (
-        len(mast_comp) >= 6
-        and len(cand_comp) >= 6
+        len(mast_comp) >= _SUBSTRING_MIN_LEN
+        and len(cand_comp) >= _SUBSTRING_MIN_LEN
         and (mast_comp in cand_comp or cand_comp in mast_comp)
     ):
         return 40.0
 
-    if _token_substring_match(master_tokens, cand_tokens):
-        return 38.0
-
-    if master_tokens and cand_tokens:
-        master_text = " ".join(master_tokens)
-        for ct in cand_tokens:
-            if len(ct) >= 4 and ct in master_text:
-                return 35.0
-
-    j = _jaccard_similarity(master_tokens, cand_tokens)
-    if j >= 0.3:
-        return 35.0 * j
-
-    if master_norm and cand_norm:
-        r = SequenceMatcher(None, master_norm, cand_norm).ratio()
-        if r >= 0.6:
-            return 30.0 * r
-
-    return 0.0
+    return _score_by_token_overlap(master_tokens, _text_tokens(candidate), master_norm, cand_norm)
 
 
 def _score_customer(
@@ -170,12 +176,8 @@ def _is_customer_match(
     for candidate in (rsch.customer, rsch.contractor, rsch.comment):
         if not candidate:
             continue
-        if alias_repo is not None and getattr(alias_repo, "is_alias", None) is not None:
-            try:
-                if alias_repo.is_alias(master_customer, candidate):
-                    return True
-            except Exception:
-                pass
+        if _has_alias_candidate(alias_repo, master_customer, candidate):
+            return True
         mc = _canonical_match_text(master_customer)
         cc = _canonical_match_text(candidate)
         if mc and mc == cc:

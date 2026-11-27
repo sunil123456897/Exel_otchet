@@ -208,6 +208,47 @@ def _cache_copy_is_fresh(local_path: Path, remote_path: str, remote_stat: Any) -
     return True
 
 
+def _collect_surviving_cache_entries(
+    cache_dir: Path,
+    now: float,
+    max_age_seconds: int,
+    min_delete_age_seconds: int,
+) -> list[tuple[float, int, Path]]:
+    entries: list[tuple[float, int, Path]] = []
+    for entry in cache_dir.iterdir():
+        try:
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            stat = entry.stat()
+        except OSError:
+            continue
+        age = now - stat.st_mtime
+        if max_age_seconds and age >= min_delete_age_seconds and age > max_age_seconds:
+            entry.unlink(missing_ok=True)
+            continue
+        entries.append((stat.st_mtime, stat.st_size, entry))
+    return entries
+
+
+def _evict_excess_cache_entries(
+    entries: list[tuple[float, int, Path]],
+    now: float,
+    max_total_bytes: int,
+    min_delete_age_seconds: int,
+) -> None:
+    total_size = sum(size for _mtime, size, _entry in entries)
+    for mtime, size, entry in sorted(entries, key=lambda item: item[0]):
+        if total_size <= max_total_bytes:
+            break
+        if now - mtime < min_delete_age_seconds:
+            continue
+        try:
+            entry.unlink(missing_ok=True)
+            total_size -= size
+        except OSError:
+            logging.debug("Could not remove cache file %s", entry, exc_info=True)
+
+
 def cleanup_local_copy_cache(
     max_age_days: int = 14,
     max_total_mb: int = 512,
@@ -217,43 +258,14 @@ def cleanup_local_copy_cache(
     try:
         if not _CACHE_DIR.exists():
             return
-
         now = time.time()
         max_age_seconds = max(0, max_age_days) * 24 * 60 * 60
         max_total_bytes = max(0, max_total_mb) * 1024 * 1024
-        entries: list[tuple[float, int, Path]] = []
-
-        for entry in _CACHE_DIR.iterdir():
-            try:
-                if entry.is_symlink() or not entry.is_file():
-                    continue
-                stat = entry.stat()
-            except OSError:
-                continue
-
-            age = now - stat.st_mtime
-            if age < min_delete_age_seconds:
-                entries.append((stat.st_mtime, stat.st_size, entry))
-                continue
-            if max_age_seconds and age > max_age_seconds:
-                entry.unlink(missing_ok=True)
-                continue
-            entries.append((stat.st_mtime, stat.st_size, entry))
-
-        if max_total_bytes <= 0:
-            return
-
-        total_size = sum(size for _mtime, size, _entry in entries)
-        for mtime, size, entry in sorted(entries, key=lambda item: item[0]):
-            if total_size <= max_total_bytes:
-                break
-            if now - mtime < min_delete_age_seconds:
-                continue
-            try:
-                entry.unlink(missing_ok=True)
-                total_size -= size
-            except OSError:
-                logging.debug("Could not remove cache file %s", entry, exc_info=True)
+        entries = _collect_surviving_cache_entries(
+            _CACHE_DIR, now, max_age_seconds, min_delete_age_seconds
+        )
+        if max_total_bytes > 0:
+            _evict_excess_cache_entries(entries, now, max_total_bytes, min_delete_age_seconds)
     except OSError:
         logging.debug("Could not cleanup local copy cache %s", _CACHE_DIR, exc_info=True)
 
@@ -359,10 +371,10 @@ def get_local_copy(
                 timeout=NETWORK_COPY_TIMEOUT_SECONDS,
             )
             return str(local_path), None
-        except (TimeoutError, concurrent.futures.TimeoutError):
+        except (TimeoutError, concurrent.futures.TimeoutError) as exc:
             raise IOError(
                 f"Network copy timed out for {network_path} after {NETWORK_COPY_TIMEOUT_SECONDS}s"
-            )
+            ) from exc
         except Exception:
             return _copy_to_temp_fallback(network_path, suffix)
 
@@ -389,7 +401,7 @@ def path_exists_with_timeout(
                 if drive.upper().rstrip(":\\") not in available_drives:
                     return False
     except Exception:
-        pass
+        logging.debug("Drive letter probe failed for %s", path, exc_info=True)
 
     try:
         return bool(_run_io_with_timeout(p.exists, timeout=timeout))

@@ -145,21 +145,23 @@ class SQLiteConnectionManager:
             conn.close()
             raise
 
-    def check_integrity(self) -> tuple[bool, str | None]:
+    def check_integrity(self, *, force: bool = False) -> tuple[bool, str | None]:
         """Run a quick PRAGMA quick_check and return (ok, error_message).
 
         Called at application startup; skips if no prior unclean-shutdown
-        flag is found.  Returns (True, None) when the database is healthy.
+        flag is found unless ``force=True``.  Returns (True, None) when the
+        database is healthy.
         """
         flag_file = self.db_path.with_name(self.db_path.name + ".unclean")
-        if not flag_file.exists():
-            try:
-                flag_file.write_text("unclean", encoding="utf-8")
-            except Exception as e:
-                self.logger.warning("Could not create unclean shutdown flag file: %s", e)
-            return (True, None)
+        if not force:
+            if not flag_file.exists():
+                try:
+                    flag_file.write_text("unclean", encoding="utf-8")
+                except Exception as e:
+                    self.logger.warning("Could not create unclean shutdown flag file: %s", e)
+                return (True, None)
+            self.logger.warning("Unclean shutdown detected. Running PRAGMA quick_check...")
 
-        self.logger.warning("Unclean shutdown detected. Running PRAGMA quick_check...")
         # ``conn`` must be bound before the ``try`` so the ``finally`` cannot
         # raise ``UnboundLocalError`` — this method is reached only after an
         # unclean shutdown, when ``get_connection()`` itself may fail (locked

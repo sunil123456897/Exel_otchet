@@ -17,8 +17,6 @@ from typing import Any
 class NumericParsingError(ValueError):
     """Raised when a numeric string cannot be parsed and is not a recognized zero pattern."""
 
-    pass
-
 
 RE_NUMERIC_CLEAN = re.compile(r"[^\d.,\-eE+]")
 RE_CURRENCY_PRE = re.compile(
@@ -136,6 +134,44 @@ def _normalize_separators(s: str) -> str:
     return s
 
 
+def _clean_numeric_string(s_raw: str) -> str:
+    s = (
+        RE_CURRENCY_PRE.sub("", s_raw)
+        .translate(TRANS_REMOVE_SPACE)
+        .replace("(", "")
+        .replace(")", "")
+    )
+    return RE_NUMERIC_CLEAN.sub("", RE_CURRENCY_POST.sub("", s))
+
+
+def _parse_string_decimal(s_raw: str, orig_val: Any, *, quantize_cents: bool, default_zero: bool) -> Decimal:
+    if _is_zero_literal(s_raw):
+        if default_zero:
+            return _zero_result(quantize_cents=quantize_cents)
+        raise NumericParsingError(f"Invalid numeric value: {orig_val}")
+    if s_raw.lower() in _INVALID_KEYWORD_TOKENS:
+        raise NumericParsingError(f"Invalid numeric value: {s_raw}")
+
+    is_negative = "(" in s_raw and ")" in s_raw
+    try:
+        s = _clean_numeric_string(s_raw)
+        if not s or s in _ZERO_DASHES:
+            if default_zero and (s in _ZERO_DASHES or not s_raw or any(c.isdigit() for c in s_raw)):
+                return _zero_result(quantize_cents=quantize_cents)
+            raise NumericParsingError(f"Invalid numeric value: {orig_val}")
+        s = s.rstrip(".,")
+        if not any(c.isdigit() for c in s):
+            raise NumericParsingError(f"Invalid numeric value: {orig_val}")
+        res = Decimal(_normalize_separators(s))
+        if is_negative:
+            res = -abs(res)
+        return _quantize(res, quantize_cents=quantize_cents)
+    except Exception as exc:
+        if isinstance(exc, NumericParsingError):
+            raise
+        raise NumericParsingError(f"Invalid numeric value: {orig_val}") from exc
+
+
 def parse_decimal(
     val: Any,
     *,
@@ -147,48 +183,11 @@ def parse_decimal(
         if default_zero:
             return _zero_result(quantize_cents=quantize_cents)
         raise NumericParsingError(f"Invalid numeric value: {val}")
-
     if isinstance(val, (int, float, Decimal)):
-        return _parse_numeric_primitive(
-            val, default_zero=default_zero, quantize_cents=quantize_cents
-        )
-
-    s_raw = str(val).strip()
-    if _is_zero_literal(s_raw):
-        if default_zero:
-            return _zero_result(quantize_cents=quantize_cents)
-        raise NumericParsingError(f"Invalid numeric value: {val}")
-
-    if s_raw.lower() in _INVALID_KEYWORD_TOKENS:
-        raise NumericParsingError(f"Invalid numeric value: {s_raw}")
-
-    is_negative = "(" in s_raw and ")" in s_raw
-    try:
-        s = (
-            RE_CURRENCY_PRE.sub("", s_raw)
-            .translate(TRANS_REMOVE_SPACE)
-            .replace("(", "")
-            .replace(")", "")
-        )
-        s = RE_NUMERIC_CLEAN.sub("", RE_CURRENCY_POST.sub("", s))
-
-        if not s or s in _ZERO_DASHES:
-            if default_zero and (s in _ZERO_DASHES or not s_raw or any(c.isdigit() for c in s_raw)):
-                return _zero_result(quantize_cents=quantize_cents)
-            raise NumericParsingError(f"Invalid numeric value: {val}")
-
-        s = s.rstrip(".,")
-        if not any(c.isdigit() for c in s):
-            raise NumericParsingError(f"Invalid numeric value: {val}")
-
-        res = Decimal(_normalize_separators(s))
-        if is_negative:
-            res = -abs(res)
-        return _quantize(res, quantize_cents=quantize_cents)
-    except Exception as exc:
-        if isinstance(exc, NumericParsingError):
-            raise
-        raise NumericParsingError(f"Invalid numeric value: {val}") from exc
+        return _parse_numeric_primitive(val, default_zero=default_zero, quantize_cents=quantize_cents)
+    return _parse_string_decimal(
+        str(val).strip(), val, quantize_cents=quantize_cents, default_zero=default_zero
+    )
 
 
 def normalize_token_stream(text: Any) -> list[str]:

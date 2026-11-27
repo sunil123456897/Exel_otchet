@@ -381,7 +381,7 @@ def test_diagnostics_view_and_export_zip():
         assert zip_path.name.endswith(".zip")
         try:
             zip_path.unlink()
-        except Exception:
+        except OSError:
             pass
 
     bridge.shutdown()

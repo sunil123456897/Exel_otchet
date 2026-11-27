@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 
 from core.domain.matching import (
+    CascadeMatchSummary,
     MatchCandidate,
     MatchingCascadeEngine,
     MatchingOptions,
@@ -67,6 +68,34 @@ class ReconciliationResult:
     unmapped_count: int
     match_rate: float
     error: Optional[str] = None
+    items: Sequence[Mapping[str, Any]] = ()
+
+
+def _summary_to_ui_items(summary: CascadeMatchSummary) -> list[dict[str, Any]]:
+    status_map = {
+        "exact": "EXACT",
+        "alias": "ALIAS",
+        "fuzzy": "FUZZY",
+        "unmapped": "UNMAPPED",
+    }
+    ui_items: list[dict[str, Any]] = []
+    for item in summary.matches:
+        ui_items.append(
+            {
+                "customer": item.primary.extra_info.get("customer", item.primary.identifier),
+                "amount": str(item.primary.amount),
+                "status": status_map.get(item.status, "UNMAPPED"),
+            }
+        )
+    for sec in summary.unmatched_secondary:
+        ui_items.append(
+            {
+                "customer": sec.extra_info.get("customer", sec.identifier),
+                "amount": str(sec.amount),
+                "status": "UNMAPPED",
+            }
+        )
+    return ui_items
 
 
 def _parse_date_soft(val: Any) -> Optional[datetime.date]:
@@ -136,6 +165,7 @@ class ReconciliationEngine:
         master_candidates: List[MatchCandidate],
         rsch_candidates: List[MatchCandidate],
         tolerance: Decimal,
+        items_sink: Optional[List[Dict[str, Any]]] = None,
     ) -> tuple[ReportSheetSpec, int, int, int]:
         opts = MatchingOptions(
             tolerance=tolerance,
@@ -146,7 +176,71 @@ class ReconciliationEngine:
             allow_id_match=False,
         )
         summary = self.cascade_engine.match(master_candidates, rsch_candidates, options=opts)
+        if items_sink is not None:
+            items_sink.extend(_summary_to_ui_items(summary))
         return build_reconciliation_sheet_spec(sheet_name, summary, tolerance)
+
+    @staticmethod
+    def _failure_result(
+        error: str,
+        *,
+        matched_count: int = 0,
+        discrepancy_count: int = 0,
+        unmapped_count: int = 0,
+        match_rate: float = 0.0,
+    ) -> ReconciliationResult:
+        return ReconciliationResult(
+            success=False,
+            output_path=None,
+            matched_count=matched_count,
+            discrepancy_count=discrepancy_count,
+            unmapped_count=unmapped_count,
+            match_rate=match_rate,
+            error=error,
+        )
+
+    def _get_writer(self) -> Any:
+        if self.excel_writer is not None and hasattr(self.excel_writer, "write_workbook"):
+            return self.excel_writer
+        return ExcelReportWriter()
+
+    def _reconcile_in_memory(self, request: ReconciliationRequest) -> ReconciliationResult:
+        in_mem_items: List[Dict[str, Any]] = []
+        m_candidates = self._candidates_from_records(request.master_records or [], "master")
+        r_candidates = self._candidates_from_records(request.rsch_records or [], "rsch")
+        spec, matched_c, disc_c, unmapped_c = self._reconcile_single_sheet(
+            request.curator_code or "Сверка",
+            m_candidates,
+            r_candidates,
+            request.tolerance,
+            items_sink=in_mem_items,
+        )
+        total_cand = len(m_candidates)
+        rate = float(matched_c / total_cand) if total_cand > 0 else 0.0
+        out_p = request.output_path or Path(f"Сверка_{request.curator_code or 'свод'}.xlsx")
+        res = self._get_writer().write_workbook(
+            target_path=out_p,
+            sheets=[spec],
+            options=ExportOptions(atomic_replace=True, create_backup=True),
+        )
+        return ReconciliationResult(
+            success=res.success,
+            output_path=res.output_path or out_p,
+            matched_count=matched_c,
+            discrepancy_count=disc_c,
+            unmapped_count=unmapped_c,
+            match_rate=rate,
+            error=res.warning if not res.success else None,
+            items=tuple(in_mem_items),
+        )
+
+    @staticmethod
+    def _resolve_master_file_map(request: ReconciliationRequest) -> Dict[str, Path]:
+        if request.master_files:
+            return {k: Path(p) for k, p in request.master_files.items() if Path(p).exists()}
+        if request.master_file and Path(request.master_file).exists():
+            return {request.curator_code or "Общий": Path(request.master_file)}
+        return {}
 
     def reconcile(
         self,
@@ -155,102 +249,43 @@ class ReconciliationEngine:
     ) -> ReconciliationResult:
         """Run 4-tier cascade discrepancy reconciliation and generate Excel report."""
         if self._is_cancelled(cancel_event):
-            return ReconciliationResult(
-                success=False,
-                output_path=None,
-                matched_count=0,
-                discrepancy_count=0,
-                unmapped_count=0,
-                match_rate=0.0,
-                error="Операция отменена",
-            )
+            return self._failure_result("Операция отменена")
 
         self._publish_progress(0.05, "Запуск сверки расхождений")
-
-        # 1. Handle in-memory records if provided
         if request.master_records is not None or request.rsch_records is not None:
-            m_candidates = self._candidates_from_records(request.master_records or [], "master")
-            r_candidates = self._candidates_from_records(request.rsch_records or [], "rsch")
-            spec, matched_c, disc_c, unmapped_c = self._reconcile_single_sheet(
-                request.curator_code or "Сверка",
-                m_candidates,
-                r_candidates,
-                request.tolerance,
-            )
-            total_cand = len(m_candidates)
-            rate = float(matched_c / total_cand) if total_cand > 0 else 0.0
+            return self._reconcile_in_memory(request)
 
-            out_p = request.output_path or Path(f"Сверка_{request.curator_code or 'свод'}.xlsx")
-            writer = (
-                self.excel_writer
-                if (self.excel_writer is not None and hasattr(self.excel_writer, "write_workbook"))
-                else ExcelReportWriter()
-            )
-            res = writer.write_workbook(
-                target_path=out_p,
-                sheets=[spec],
-                options=ExportOptions(atomic_replace=True, create_backup=True),
-            )
-            return ReconciliationResult(
-                success=res.success,
-                output_path=res.output_path or out_p,
-                matched_count=matched_c,
-                discrepancy_count=disc_c,
-                unmapped_count=unmapped_c,
-                match_rate=rate,
-                error=res.warning if not res.success else None,
-            )
-
-        # 2. File-based reconciliation
         if not request.rsch_file or not Path(request.rsch_file).exists():
-            return ReconciliationResult(
-                success=False,
-                output_path=None,
-                matched_count=0,
-                discrepancy_count=0,
-                unmapped_count=0,
-                match_rate=0.0,
-                error=f"Не найден файл РСЧ: {request.rsch_file}",
-            )
+            return self._failure_result(f"Не найден файл РСЧ: {request.rsch_file}")
 
-        master_map: Dict[str, Path] = {}
-        if request.master_files:
-            master_map = {k: Path(p) for k, p in request.master_files.items() if Path(p).exists()}
-        elif request.master_file and Path(request.master_file).exists():
-            master_map = {request.curator_code or "Общий": Path(request.master_file)}
-
+        master_map = self._resolve_master_file_map(request)
         if not master_map:
-            return ReconciliationResult(
-                success=False,
-                output_path=None,
-                matched_count=0,
-                discrepancy_count=0,
-                unmapped_count=0,
-                match_rate=0.0,
-                error="Не найдены мастер-файлы для сверки",
-            )
+            return self._failure_result("Не найдены мастер-файлы для сверки")
 
         out_path = request.output_path or Path(f"Сверка_{request.curator_code or 'свод'}.xlsx")
         if out_path.exists() and not is_file_writable(str(out_path)):
-            return ReconciliationResult(
-                success=False,
-                output_path=None,
-                matched_count=0,
-                discrepancy_count=0,
-                unmapped_count=0,
-                match_rate=0.0,
-                error=f"Файл '{out_path.name}' заблокирован в Excel. Закройте его и повторите.",
+            return self._failure_result(
+                f"Файл '{out_path.name}' заблокирован в Excel. Закройте его и повторите."
             )
-
-        start_d = _parse_date_soft(request.start_date)
-        end_d = _parse_date_soft(request.end_date)
 
         self._publish_progress(0.20, "Чтение выписки РСЧ")
         rsch_candidates = self._read_rsch_candidates_from_file(
-            Path(request.rsch_file), start_d, end_d
+            Path(request.rsch_file), _parse_date_soft(request.start_date), _parse_date_soft(request.end_date)
+        )
+        return self._reconcile_master_workbooks(
+            master_map, rsch_candidates, request.tolerance, out_path, cancel_event
         )
 
+    def _reconcile_master_workbooks(
+        self,
+        master_map: Dict[str, Path],
+        rsch_candidates: List[MatchCandidate],
+        tolerance: Decimal,
+        out_path: Path,
+        cancel_event: Optional[threading.Event],
+    ) -> ReconciliationResult:
         specs: List[ReportSheetSpec] = []
+        ui_items: List[Dict[str, Any]] = []
         total_matched = 0
         total_discrepancies = 0
         total_unmapped = 0
@@ -258,24 +293,17 @@ class ReconciliationEngine:
 
         for cur_label, m_path in master_map.items():
             if self._is_cancelled(cancel_event):
-                return ReconciliationResult(
-                    success=False,
-                    output_path=None,
+                return self._failure_result(
+                    "Операция отменена",
                     matched_count=total_matched,
                     discrepancy_count=total_discrepancies,
                     unmapped_count=total_unmapped,
-                    match_rate=0.0,
-                    error="Операция отменена",
                 )
             self._publish_progress(0.40, f"Чтение мастер-отчета: {cur_label}")
             m_candidates = self._read_master_candidates_from_file(m_path, cur_label)
             total_master_count += len(m_candidates)
-
             spec, matched_c, disc_c, unmapped_c = self._reconcile_single_sheet(
-                cur_label,
-                m_candidates,
-                rsch_candidates,
-                request.tolerance,
+                cur_label, m_candidates, rsch_candidates, tolerance, items_sink=ui_items
             )
             specs.append(spec)
             total_matched += matched_c
@@ -283,28 +311,19 @@ class ReconciliationEngine:
             total_unmapped += unmapped_c
 
         overall_rate = float(total_matched / total_master_count) if total_master_count > 0 else 0.0
-
         self._publish_progress(0.85, "Запись файла сверки Excel")
-        writer = (
-            self.excel_writer
-            if (self.excel_writer is not None and hasattr(self.excel_writer, "write_workbook"))
-            else ExcelReportWriter()
-        )
-        export_res = writer.write_workbook(
+        export_res = self._get_writer().write_workbook(
             target_path=out_path,
             sheets=specs,
             options=ExportOptions(atomic_replace=True, create_backup=True),
         )
-
         if not export_res.success:
-            return ReconciliationResult(
-                success=False,
-                output_path=None,
+            return self._failure_result(
+                export_res.warning or "Ошибка записи отчета сверки",
                 matched_count=total_matched,
                 discrepancy_count=total_discrepancies,
                 unmapped_count=total_unmapped,
                 match_rate=overall_rate,
-                error=export_res.warning or "Ошибка записи отчета сверки",
             )
 
         self._publish_progress(1.0, f"Сверка завершена ({total_matched} совпадений)")
@@ -325,6 +344,7 @@ class ReconciliationEngine:
             unmapped_count=total_unmapped,
             match_rate=overall_rate,
             error=None,
+            items=tuple(ui_items),
         )
 
 

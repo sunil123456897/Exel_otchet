@@ -80,8 +80,8 @@ class SessionRepository(IPersistence):
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
-                    """INSERT INTO template_errors 
-                       (session_id, file_path, sheet_name, row_index, error_type, details, raw_data) 
+                    """INSERT INTO template_errors
+                       (session_id, file_path, sheet_name, row_index, error_type, details, raw_data)
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (
                         session_id,
@@ -115,8 +115,8 @@ class SessionRepository(IPersistence):
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.executemany(
-                    """INSERT INTO template_errors 
-                       (session_id, file_path, sheet_name, row_index, error_type, details, raw_data) 
+                    """INSERT INTO template_errors
+                       (session_id, file_path, sheet_name, row_index, error_type, details, raw_data)
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     [
                         (
@@ -368,40 +368,34 @@ class SessionRepository(IPersistence):
                 if not old_ids:
                     conn.commit()
                     return 0
-                cutoff_subquery = (
-                    "SELECT session_id FROM sessions "
-                    "WHERE created_at < datetime('now', ?) "
-                    "AND status IN ('completed', 'failed', 'cancelled')"
-                )
+                id_params = [(sid,) for sid in old_ids]
 
                 # 1. template_errors → по session_id напрямую.
-                conn.execute(
-                    f"DELETE FROM template_errors WHERE session_id IN ({cutoff_subquery})",
-                    (cutoff,),
+                conn.executemany(
+                    "DELETE FROM template_errors WHERE session_id = ?",
+                    id_params,
                 )
                 # 2. staging_data → по file_id из source_files.
-                conn.execute(
-                    f"DELETE FROM staging_data WHERE file_id IN ("
-                    f"  SELECT id FROM source_files WHERE session_id IN ({cutoff_subquery})"
-                    f")",
-                    (cutoff,),
+                conn.executemany(
+                    "DELETE FROM staging_data WHERE file_id IN (SELECT id FROM source_files WHERE session_id = ?)",
+                    id_params,
                 )
                 # 3. source_files (теперь orphan-free).
-                conn.execute(
-                    f"DELETE FROM source_files WHERE session_id IN ({cutoff_subquery})",
-                    (cutoff,),
+                conn.executemany(
+                    "DELETE FROM source_files WHERE session_id = ?",
+                    id_params,
                 )
                 # 4. consolidated_results → по session_id.
-                conn.execute(
-                    f"DELETE FROM consolidated_results WHERE session_id IN ({cutoff_subquery})",
-                    (cutoff,),
+                conn.executemany(
+                    "DELETE FROM consolidated_results WHERE session_id = ?",
+                    id_params,
                 )
                 # 5. Наконец — сами сессии.
-                cursor = conn.execute(
-                    f"DELETE FROM sessions WHERE session_id IN ({cutoff_subquery})",
-                    (cutoff,),
+                cursor = conn.executemany(
+                    "DELETE FROM sessions WHERE session_id = ?",
+                    id_params,
                 )
-                deleted = cursor.rowcount
+                deleted = cursor.rowcount if cursor.rowcount >= 0 else len(old_ids)
                 conn.commit()
                 if deleted > 0:
                     self.logger.info(

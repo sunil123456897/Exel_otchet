@@ -101,16 +101,18 @@ _Avoid_: Manual QA, eyeball check
    - Atomic replace via PID-stamped temporary files, versioned backups in `backups/excel_outputs/`, and automated timestamped fallback on Excel file lock collisions.
 
 5. **Deep Service Engines** (`APP/core/services/`):
-   - `ConsolidationEngine`: Encapsulates curator file discovery, Calamine ingestion, domain rules, and atomic export.
+   - `ConsolidationEngine` & `consolidation_export.py`: Encapsulate curator file discovery, Calamine ingestion, domain rules, chronological sheet assembly, and atomic export.
    - `RschEngine`: Encapsulates RSCH bank statement parsing, date/account normalization, balance aggregation, and atomic export.
    - `ReconciliationEngine`: Encapsulates cross-matching attribution via `MatchingCascadeEngine` and structured report generation.
 
-6. **Unified Event Bus & Controller Facade** (`APP/core/bootstrap.py`, `APP/core/app_controller.py`, `APP/ui/bridge.py`):
-   - Single authoritative `WorkerEventQueue` shared between backend engines and UI bridge.
-   - AppController acts as the single entry facade for UI operations (vacuum, reconciliation, consolidation, RSCH) eliminating direct SQLite queries or raw background thread spawns from UI components.
+6. **Unified Event Bus, Maintenance & Controller Facade** (`APP/core/bootstrap.py`, `APP/core/app_controller.py`, `APP/core/app/maintenance.py`, `APP/ui/bridge.py`, `APP/ui/views/universal_mapper_components.py`):
+   - Single authoritative `WorkerEventQueue` shared between backend engines and UI bridge (with single-completion guard in `BackendBridge`).
+   - `AppController` + `maintenance.py` encapsulate task lifecycle, graceful shutdown, DB maintenance, and universal reconciliation without direct SQLite or thread spawning from UI views.
+   - Legacy dead modules (`consolidation_stages.py`, `utils_logging.py`, legacy `view_models` implementations) have been removed, and UI forms use shared helper components (`universal_mapper_components.py`).
 
 7. **Code Quality & Complexity Invariants**:
-   - 100% of methods and functions strictly adhere to McCabe Cyclomatic Complexity $\le 15$.
-   - Strict static typing with zero implicit `Any` across domain and UI layers.
+   - Every Python module under `APP/` is $\le 500$ LOC, cognitive complexity per function is $\le 20$, and 100% of functions across `APP`, `tools`, and `tests` adhere to McCabe Cyclomatic Complexity $\le 15$.
+   - Strict Ruff checks (`E`, `F`, `B`, `PIE`, `W291`, `S110`, `S112`, `S608`, `C901`, `SIM114`) across `APP`, `tools`, and `tests`.
+   - Strict static typing verified via `tools/ci_mypy_check.py` (domain/UI layers), `--strict` entrypoints (`APP/main.py`, `APP/headless_run.py`), and `mypy tools`.
    - Zero openpyxl imports in presentation and domain layers.
-   - Bit-exact financial invariants verified against golden synthetic test suites.
+   - Bit-exact financial invariants verified against golden synthetic test suites and regression tests.

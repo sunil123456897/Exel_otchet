@@ -14,6 +14,7 @@ Three independent regressions guards:
 """
 from __future__ import annotations
 
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -58,7 +59,7 @@ def test_migration_atomicity_partial_ddl_rolls_back():
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "t.db"
             mgr = SQLiteConnectionManager(db_path, {})
-            with pytest.raises(Exception):
+            with pytest.raises(sqlite3.Error):
                 mgr._run_migrations()
             conn = mgr.get_connection()
             try:

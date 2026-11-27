@@ -285,6 +285,34 @@ class DiscoveryService:
                 matches.append(root)
         return matches
 
+    def _entry_missing_roots(
+        self, entry: Any, roots_to_scan: List[Path], seen: set[str], missing_roots: List[Path]
+    ) -> bool:
+        path_str = entry["path"] if isinstance(entry, dict) else entry
+        file_id = entry.get("id") if isinstance(entry, dict) else None
+        file_hash = entry.get("fp") if isinstance(entry, dict) else None
+        resolved, _, _ = resolve_employee_path(
+            path_str,
+            file_id=file_id,
+            file_hash=file_hash,
+            discovered_files=[],
+            config_controller=self.config_controller,
+        )
+        p_abs = Path(resolved)
+        if p_abs.is_absolute() and path_exists_with_timeout(p_abs):
+            return False
+        if file_id or file_hash:
+            return True
+        matching_roots = self._matching_roots_for_path(str(path_str), roots_to_scan)
+        if not matching_roots:
+            return True
+        for root in matching_roots:
+            key = str(root)
+            if key not in seen:
+                missing_roots.append(root)
+                seen.add(key)
+        return False
+
     def _roots_requiring_scan(
         self,
         config_list: List[str],
@@ -293,45 +321,19 @@ class DiscoveryService:
         *,
         allow_network_scan: bool = True,
     ) -> List[Path]:
-        if not allow_network_scan:
+        if not allow_network_scan or not roots_to_scan:
             return []
-        if not config_list:
-            return roots_to_scan
-        if not roots_to_scan:
-            return []
-        if not all(name in custom_paths for name in config_list):
+        if not config_list or not all(name in custom_paths for name in config_list):
             return roots_to_scan
 
         missing_roots: List[Path] = []
-        seen = set()
+        seen: set[str] = set()
         for name in config_list:
             p_val = custom_paths[name]
             p_list = p_val if isinstance(p_val, list) else [p_val]
             for entry in p_list:
-                path_str = entry["path"] if isinstance(entry, dict) else entry
-                file_id = entry.get("id") if isinstance(entry, dict) else None
-                file_hash = entry.get("fp") if isinstance(entry, dict) else None
-                resolved, _, _ = resolve_employee_path(
-                    path_str,
-                    file_id=file_id,
-                    file_hash=file_hash,
-                    discovered_files=[],
-                    config_controller=self.config_controller,
-                )
-                p_abs = Path(resolved)
-                if p_abs.is_absolute() and path_exists_with_timeout(p_abs):
-                    continue
-                if file_id or file_hash:
+                if self._entry_missing_roots(entry, roots_to_scan, seen, missing_roots):
                     return roots_to_scan
-
-                matching_roots = self._matching_roots_for_path(str(path_str), roots_to_scan)
-                if not matching_roots:
-                    return roots_to_scan
-                for root in matching_roots:
-                    key = str(root)
-                    if key not in seen:
-                        missing_roots.append(root)
-                        seen.add(key)
         return missing_roots
 
     def _scan_discovered_files(
@@ -365,6 +367,35 @@ class DiscoveryService:
                 discovered_files.extend(files)
         return discovered_files
 
+    def _resolve_custom_entry(
+        self, entry: Any, discovered_files: List[Dict[str, Any]]
+    ) -> tuple[Optional[Dict[str, Any]], Optional[Any], bool]:
+        path_str = entry["path"] if isinstance(entry, dict) else entry
+        file_id = entry.get("id") if isinstance(entry, dict) else None
+        file_hash = entry.get("fp") if isinstance(entry, dict) else None
+
+        resolved, meta, renamed = resolve_employee_path(
+            path_str,
+            file_id=file_id,
+            file_hash=file_hash,
+            discovered_files=discovered_files,
+            config_controller=self.config_controller,
+        )
+        if renamed:
+            self.rename_detected = True
+            return (meta if meta else {"path": resolved}), meta, True
+        if meta:
+            return self._copy_config_entry(entry), meta, False
+        p_abs = Path(resolved)
+        if not path_exists_with_timeout(p_abs):
+            return None, None, False
+        entry_meta: Dict[str, Any] = {"path": str(p_abs)}
+        if file_id is not None:
+            entry_meta["id"] = file_id
+        if file_hash is not None:
+            entry_meta["fp"] = file_hash
+        return self._copy_config_entry(entry), entry_meta, False
+
     def _resolve_custom_paths_for_employee(
         self, target_name: str, custom_paths: Dict[str, Any], discovered_files: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
@@ -373,49 +404,24 @@ class DiscoveryService:
 
         paths_for_emp: List[Dict[str, Any]] = []
         seen_result_paths: set[str] = set()
-
         p_val = custom_paths[target_name]
         p_list = p_val if isinstance(p_val, list) else [p_val]
-        updated_paths = []
+        updated_paths: List[Any] = []
         config_changed = False
 
         for entry in p_list:
-            path_str = entry["path"] if isinstance(entry, dict) else entry
-            file_id = entry.get("id") if isinstance(entry, dict) else None
-            file_hash = entry.get("fp") if isinstance(entry, dict) else None
-
-            resolved, meta, renamed = resolve_employee_path(
-                path_str,
-                file_id=file_id,
-                file_hash=file_hash,
-                discovered_files=discovered_files,
-                config_controller=self.config_controller,
-            )
-
-            if renamed:
-                self.rename_detected = True
+            updated_entry, meta, entry_renamed = self._resolve_custom_entry(entry, discovered_files)
+            if entry_renamed:
                 config_changed = True
-                updated_paths.append(meta if meta else {"path": resolved})
-            elif meta:
-                updated_paths.append(self._copy_config_entry(entry))
-            else:
-                p_abs = Path(resolved)
-                if path_exists_with_timeout(p_abs):
-                    entry_meta = {"path": str(p_abs)}
-                    if file_id is not None:
-                        entry_meta["id"] = file_id
-                    if file_hash is not None:
-                        entry_meta["fp"] = file_hash
-                    updated_paths.append(self._copy_config_entry(entry))
-                    meta = entry_meta
-
+            if updated_entry is not None:
+                updated_paths.append(updated_entry)
             if meta:
                 self._append_unique(paths_for_emp, meta, seen_result_paths)
 
         deduped_paths: list[str] = []
         seen_config_paths: set[str] = set()
-        for meta in updated_paths:
-            self._append_unique(deduped_paths, meta, seen_config_paths)
+        for meta_item in updated_paths:
+            self._append_unique(deduped_paths, meta_item, seen_config_paths)
 
         if config_changed and deduped_paths != self.config_controller.employees.get(
             target_name, []

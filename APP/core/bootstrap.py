@@ -168,7 +168,7 @@ def _check_db_integrity_on_startup(persistence: Any) -> None:
             logging.error(warning)
             Bootstrap._integrity_warning = warning
     except Exception:
-        pass  # never block startup on integrity check failures
+        logging.debug("Startup integrity check skipped due to error", exc_info=True)
 
 
 class Bootstrap:

@@ -45,10 +45,13 @@ def show_shortcuts_dialog(page: ft.Page) -> None:
     ]
 
     def _close_dialog() -> None:
-        if hasattr(page, "close"):
-            page.close(dialog)
+        page_close = getattr(page, "close", None)
+        if hasattr(page, "pop_dialog"):
+            page.pop_dialog()
+        elif callable(page_close):
+            page_close(dialog)
         else:
-            setattr(dialog, "open", False)
+            dialog.open = False
             page.update()
 
     dialog: ft.AlertDialog = ft.AlertDialog(
@@ -101,6 +104,55 @@ def render_view_for_index(
     return ft.Column(controls=[view], scroll=ft.ScrollMode.AUTO, expand=True)
 
 
+def _trigger_reconciliation_shortcut(state: AppState, bridge: BackendBridge) -> None:
+    sugg_m, sugg_r = bridge.get_suggested_reconciliation_files()
+    cfg = bridge.cfg_ctl.config if hasattr(bridge, "cfg_ctl") else {}
+    paths_cfg = cfg.get("paths", {})
+    out_dir = bridge.app_root / "output"
+    m_path = (
+        state.reconciliation_master_path
+        or sugg_m
+        or Path(paths_cfg.get("master_file", "Master_Report.xlsx"))
+    )
+    r_path = state.reconciliation_rsch_path or sugg_r or (out_dir / "РСЧ.xlsx")
+    if m_path.exists() and r_path.exists():
+        out_p = out_dir / f"Сверка_{state.target_date.strftime('%d.%m.%Y')}.xlsx"
+        bridge.run_reconciliation({"Общий": m_path}, r_path, out_p)
+
+
+def _trigger_universal_shortcut(state: AppState, bridge: BackendBridge) -> None:
+    if not (
+        state.universal_file_a
+        and state.universal_file_b
+        and state.universal_map_amount_a
+        and state.universal_map_amount_b
+    ):
+        return
+    from core.services.pipelines import TableSourceSpec
+
+    source_a = TableSourceSpec(
+        file_path=state.universal_file_a,
+        sheet_name=state.universal_sheet_a,
+        name_col=state.universal_map_name_a,
+        amt_col=state.universal_map_amount_a,
+        id_col=state.universal_map_id_a,
+        date_col=state.universal_map_date_a,
+    )
+    source_b = TableSourceSpec(
+        file_path=state.universal_file_b,
+        sheet_name=state.universal_sheet_b,
+        name_col=state.universal_map_name_b,
+        amt_col=state.universal_map_amount_b,
+        id_col=state.universal_map_id_b,
+        date_col=state.universal_map_date_b,
+    )
+    bridge.run_universal_reconciliation_task(
+        source_a=source_a,
+        source_b=source_b,
+        tolerance=state.universal_tolerance,
+    )
+
+
 def _trigger_enter_action(state: AppState, bridge: BackendBridge) -> None:
     idx = state.active_nav_index
     if idx == 0:
@@ -108,43 +160,9 @@ def _trigger_enter_action(state: AppState, bridge: BackendBridge) -> None:
     elif idx == 1:
         bridge.run_rsch(state.rsch_sources)
     elif idx == 2:
-        sugg_m, sugg_r = bridge.get_suggested_reconciliation_files()
-        cfg = bridge.cfg_ctl.config if hasattr(bridge, "cfg_ctl") else {}
-        paths_cfg = cfg.get("paths", {})
-        m_path = sugg_m or Path(paths_cfg.get("master_file", "Master_Report.xlsx"))
-        r_path = sugg_r or Path("output/РСЧ.xlsx")
-        if m_path.exists() and r_path.exists():
-            out_p = Path("output") / f"Сверка_{state.target_date.strftime('%d.%m.%Y')}.xlsx"
-            bridge.run_reconciliation({"Общий": m_path}, r_path, out_p)
-    elif idx == 3 and (
-        state.universal_file_a
-        and state.universal_file_b
-        and state.universal_map_amount_a
-        and state.universal_map_amount_b
-    ):
-        from core.services.pipelines import TableSourceSpec
-
-        source_a = TableSourceSpec(
-            file_path=state.universal_file_a,
-            sheet_name=state.universal_sheet_a,
-            name_col=state.universal_map_name_a,
-            amt_col=state.universal_map_amount_a,
-            id_col=state.universal_map_id_a,
-            date_col=None,
-        )
-        source_b = TableSourceSpec(
-            file_path=state.universal_file_b,
-            sheet_name=state.universal_sheet_b,
-            name_col=state.universal_map_name_b,
-            amt_col=state.universal_map_amount_b,
-            id_col=state.universal_map_id_b,
-            date_col=None,
-        )
-        bridge.run_universal_reconciliation_task(
-            source_a=source_a,
-            source_b=source_b,
-            tolerance=state.universal_tolerance,
-        )
+        _trigger_reconciliation_shortcut(state, bridge)
+    elif idx == 3:
+        _trigger_universal_shortcut(state, bridge)
 
 
 def handle_global_keyboard(
@@ -159,7 +177,7 @@ def handle_global_keyboard(
     ctrl = getattr(e, "ctrl", False)
 
     if key == "Escape" and state.is_busy:
-        state.request_cancel()
+        bridge.request_cancel()
         return
     if key == "F1":
         show_shortcuts_dialog_fn()

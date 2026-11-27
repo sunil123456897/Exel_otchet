@@ -142,7 +142,7 @@ def build_protected_workbook(target_dir: Path, name: str = "protected.xlsx") -> 
     try:
         wb.security.workbookPassword = ""  # type: ignore[attr-defined]
         wb.security.lockStructure = True   # type: ignore[attr-defined]
-    except Exception:
+    except AttributeError:
         pass
     p = target_dir / name
     wb.save(p)

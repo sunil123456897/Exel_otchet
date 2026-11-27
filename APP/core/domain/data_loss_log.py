@@ -146,7 +146,7 @@ def reset_for_testing() -> None:
     for handler in list(log.handlers):
         try:
             handler.close()
-        except Exception:
+        except OSError:
             pass
         log.removeHandler(handler)
     _initialised = False

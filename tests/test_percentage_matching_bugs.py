@@ -18,7 +18,7 @@ def process_single_row(logic_service, row_data, curator=None, curator_config=Non
 
 def test_bug2_boris_curator_invalid_text():
     """
-    2. Uncaught `decimal.InvalidOperation` or `ValueError` in `BorisCuratorStrategy.apply` 
+    2. Uncaught `decimal.InvalidOperation` or `ValueError` in `BorisCuratorStrategy.apply`
     when `percent_broker2` is invalid text (e.g., "invalid"). It should handle gracefully but crashes.
     """
     strategy = BorisCuratorStrategy()

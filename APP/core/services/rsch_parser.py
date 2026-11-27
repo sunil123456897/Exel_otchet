@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime
+import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -39,36 +41,32 @@ def normalize_col_name(val: Any) -> str:
     return str(val or "").strip().lower().replace("\n", " ").replace("\r", " ")
 
 
+_HEADER_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("date", ("дата", "число")),
+    ("customer", ("клиент", "заказчик")),
+    ("contractor", ("контрагент", "плательщик", "получатель")),
+    ("income", ("приход",)),
+    ("expense", ("расход",)),
+    ("commission", ("комисс",)),
+    ("total", ("итого",)),
+    ("transit", ("транзит",)),
+    ("executor", ("исполнит", "куратор")),
+    ("comment", ("коммент", "назначен")),
+    ("account", ("р/с", "счет", "счёт")),
+)
+
+
 def map_headers(row: Sequence[Any]) -> Dict[str, int]:
+    """Map normalized header cell names to canonical field indices."""
     col_map: Dict[str, int] = {}
     for idx, cell in enumerate(row):
         norm = normalize_col_name(cell)
         if not norm:
             continue
-        if ("дата" in norm or "число" in norm) and "date" not in col_map:
-            col_map["date"] = idx
-        elif ("клиент" in norm or "заказчик" in norm) and "customer" not in col_map:
-            col_map["customer"] = idx
-        elif (
-            "контрагент" in norm or "плательщик" in norm or "получатель" in norm
-        ) and "contractor" not in col_map:
-            col_map["contractor"] = idx
-        elif "приход" in norm and "income" not in col_map:
-            col_map["income"] = idx
-        elif "расход" in norm and "expense" not in col_map:
-            col_map["expense"] = idx
-        elif "комисс" in norm and "commission" not in col_map:
-            col_map["commission"] = idx
-        elif "итого" in norm and "total" not in col_map:
-            col_map["total"] = idx
-        elif "транзит" in norm and "transit" not in col_map:
-            col_map["transit"] = idx
-        elif ("исполнит" in norm or "куратор" in norm) and "executor" not in col_map:
-            col_map["executor"] = idx
-        elif ("коммент" in norm or "назначен" in norm) and "comment" not in col_map:
-            col_map["comment"] = idx
-        elif ("р/с" in norm or "счет" in norm or "счёт" in norm) and "account" not in col_map:
-            col_map["account"] = idx
+        for key, tokens in _HEADER_RULES:
+            if key not in col_map and any(tok in norm for tok in tokens):
+                col_map[key] = idx
+                break
     return col_map
 
 
@@ -267,10 +265,20 @@ def read_workbook_statements(
     filter_mode: str,
     start_d: Optional[datetime.date],
     end_d: Optional[datetime.date],
+    drive_letters: tuple[str, ...] = ("Q", "Z"),
 ) -> tuple[List[Dict[str, Any]], int]:
-    local_path, _ = get_local_copy(str(file_path), drive_letters=("Q", "Z"))
+    local_path, tmp_cleanup = get_local_copy(str(file_path), drive_letters=drive_letters)
     p = Path(local_path)
     try:
-        return _read_calamine(p, file_path, filter_mode, start_d, end_d)
-    except Exception:
-        return _read_openpyxl_fallback(p, file_path, filter_mode, start_d, end_d)
+        try:
+            return _read_calamine(p, file_path, filter_mode, start_d, end_d)
+        except Exception:
+            return _read_openpyxl_fallback(p, file_path, filter_mode, start_d, end_d)
+    finally:
+        if tmp_cleanup and os.path.exists(tmp_cleanup):
+            try:
+                os.remove(tmp_cleanup)
+            except OSError:
+                logging.getLogger(__name__).debug(
+                    "Could not remove temp RSCH copy %s", tmp_cleanup, exc_info=True
+                )

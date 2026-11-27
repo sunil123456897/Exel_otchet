@@ -3,7 +3,7 @@ import logging
 import logging.handlers
 import ctypes
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 app_root = Path(__file__).parent.absolute()
 repo_root = app_root.parent.absolute()
@@ -24,12 +24,12 @@ class _PiiScrubFilter(logging.Filter):
         return True
 
 
-def preflight_gui_imports() -> type[Any]:
+def preflight_gui_imports() -> Callable[[Any], None]:
     """Verify that GUI dependencies can be imported cleanly."""
     import flet as ft  # noqa: F401
     from ui.app import main as flet_main
 
-    entry: type[Any] = flet_main
+    entry: Callable[[Any], None] = flet_main
     return entry
 
 
@@ -41,7 +41,7 @@ def _enable_dpi_awareness() -> None:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:
-            pass
+            logging.debug("DPI awareness setup unavailable", exc_info=True)
 
 
 def main() -> None:
@@ -58,7 +58,7 @@ def main() -> None:
             )
         )
     except Exception:
-        pass
+        logging.debug("Startup file logging disabled", exc_info=True)
     handlers.append(logging.StreamHandler())
     logging.basicConfig(
         level=logging.INFO,

@@ -20,6 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = REPO_ROOT / "APP"
+TOOLS_DIR = REPO_ROOT / "tools"
 TEST_DIR = REPO_ROOT / "tests"
 BASELINE = REPO_ROOT / ".mypy_baseline.txt"
 
@@ -49,11 +50,11 @@ def main() -> int:
 
     print("=== [1/3] ruff: auto-fix unused imports ===")
     _run([py, "-m", "ruff", "check", "--select", "F401", "--fix",
-          str(APP_DIR), str(TEST_DIR)])
+          str(APP_DIR), str(TOOLS_DIR), str(TEST_DIR)])
     # The caller re-stages; we don't touch git here to stay testable.
 
     print("=== [2/3] ruff: full check ===")
-    ruff = _run([py, "-m", "ruff", "check", str(APP_DIR), str(TEST_DIR)])
+    ruff = _run([py, "-m", "ruff", "check", str(APP_DIR), str(TOOLS_DIR), str(TEST_DIR)])
     print(ruff.stdout, end="")
     print(ruff.stderr, end="", file=sys.stderr)
     if ruff.returncode != 0:

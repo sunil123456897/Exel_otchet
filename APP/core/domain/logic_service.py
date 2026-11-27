@@ -253,6 +253,85 @@ class LogicService(ILogicService):
             "_source_row_index": r.get("_source_row_index"),
         }
 
+    def _parse_amount_and_total(
+        self, r: Dict[str, Any], source_info: Any
+    ) -> tuple[Optional[Decimal], Optional[Decimal], bool]:
+        try:
+            amt = to_decimal(r.get("amount"))
+        except (NumericParsingError, ValueError) as e:
+            logger.error(f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}")
+            if isinstance(e, NumericParsingError):
+                return None, None, True
+            amt = Decimal("0.00")
+
+        try:
+            tot = to_decimal(r.get("total"))
+        except (NumericParsingError, ValueError) as e:
+            logger.error(f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}")
+            return None, None, True
+
+        return amt, tot, False
+
+    def _process_financial_row(
+        self,
+        r: Dict[str, Any],
+        strategy: Any,
+        curator_config: Optional[Dict[str, Any]],
+    ) -> tuple[Optional[Dict[str, Any]], bool]:
+        row_model = FinancialRowSchema(**r)
+        f_val = str(row_model.filters or "").lower()
+        is_add = any(p.search(f_val) for p in self._inc_over_patterns)
+        is_ret = any(kw in f_val for kw in self.ret_kw)
+        is_excluded = any(kw in f_val for kw in self.exclude_kw)
+        source_info = row_model.model_extra.get("_source_info", "Unknown") if row_model.model_extra else "Unknown"
+
+        amt, tot, is_critical_err = self._parse_amount_and_total(r, source_info)
+        if is_critical_err or amt is None or tot is None:
+            return self._build_error_row(r, is_critical=True), False
+
+        raw_b1, broker1_warn = self._parse_decimal_or_warn(r.get("broker1"))
+        raw_b2, broker2_warn = self._parse_decimal_or_warn(r.get("broker2"))
+        is_warn = broker1_warn or broker2_warn
+        try:
+            has_transit_values = self._has_transit_values(row_model)
+        except (NumericParsingError, ValueError) as e:
+            logger.warning("Transit parse error (non-fatal): %s | Source: %s", e, source_info)
+            has_transit_values = True
+            is_warn = True
+
+        if amt == 0 and tot == 0 and raw_b1 == 0 and raw_b2 == 0 and not has_transit_values and not is_add:
+            return None, False
+
+        eff_amt = Decimal("0.00") if is_excluded else amt
+        inc, exp = self._resolve_flow(eff_amt, is_add, is_ret)
+        comm, commission_warn = self._resolve_commission(row_model.commission)
+        is_warn = is_warn or commission_warn
+        pb_val = self._abs_decimal(to_decimal_percent(row_model.percent_broker))
+
+        if curator_config:
+            pb_val, pb2_val, broker2_calc = strategy.apply(
+                curator_config, pb_val, eff_amt, tot, raw_b2, row_model.percent_broker2
+            )
+        else:
+            pb2_val, broker2_calc = Decimal("0.00"), Decimal("0.00")
+
+        is_warn = bool(row_model.is_template_warning or is_warn)
+        row_out = self._build_result_row(
+            r,
+            inc=inc,
+            exp=exp,
+            comm=comm,
+            tot=tot,
+            pb_val=pb_val,
+            b1_val=abs(raw_b1),
+            b2_val=abs(raw_b2),
+            pb2_val=self._abs_decimal(pb2_val),
+            broker2_calc=self._abs_decimal(broker2_calc),
+            is_critical=False,
+            is_warn=is_warn,
+        )
+        return row_out, is_warn
+
     def apply_financial_rules(
         self,
         raw_rows: List[Dict[str, Any]],
@@ -260,132 +339,18 @@ class LogicService(ILogicService):
         curator_config: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Apply commissions, returns, and other business rules to raw rows."""
-        res = []
+        res: List[Dict[str, Any]] = []
         strategy = self._get_curator_strategy(curator)
         template_warning_count = 0
 
         for r in raw_rows:
-            row_model = FinancialRowSchema(**r)
-            f_val = str(row_model.filters or "").lower()
-            is_add, is_ret = (
-                any(p.search(f_val) for p in self._inc_over_patterns),
-                any(kw in f_val for kw in self.ret_kw),
-            )
-            is_excluded = any(kw in f_val for kw in self.exclude_kw)
-            is_critical = False
-            is_warn = False
-
-            source_info = (
-                row_model.model_extra.get("_source_info", "Unknown")
-                if row_model.model_extra
-                else "Unknown"
-            )
-
-            # Validate the RAW source value, not row_model.amount: the schema's
-            # to_decimal validator silently coerces any unparseable cell to
-            # Decimal("0.00"), so by the time we read row_model.amount the
-            # corruption is already masked and this critical-row path could
-            # never fire (it was dead code). The strict to_decimal() on the raw
-            # value distinguishes "no signal" (None/""/0 → 0, no raise) from
-            # "corrupt cell" ('#N/A', '#REF!', 'Н/Д', text → NumericParsingError),
-            # so a broken transaction surfaces as a red critical row instead of
-            # being silently dropped (undercount) or zeroed into the =SUM().
-            try:
-                amt = to_decimal(r.get("amount"))
-            except (NumericParsingError, ValueError) as e:
-                logger.error(f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}")
-                if isinstance(e, NumericParsingError):
-                    # Critical parse error — record the row with is_critical flag
-                    # but do NOT silently substitute zero
-                    res.append(self._build_error_row(r, is_critical=True))
-                    continue
-                amt = Decimal("0.00")
-
-            try:
-                tot = to_decimal(r.get("total"))
-            except (NumericParsingError, ValueError) as e:
-                logger.error(f"DATA INTEGRITY ERROR (Logic): {e} | Source: {source_info}")
-                # Critical parse error on total — record and skip
-                res.append(self._build_error_row(r, is_critical=True))
+            processed_row, has_warn = self._process_financial_row(r, strategy, curator_config)
+            if processed_row is None:
                 continue
-
-            raw_b1, broker1_warn = self._parse_decimal_or_warn(r.get("broker1"))
-            raw_b2, broker2_warn = self._parse_decimal_or_warn(r.get("broker2"))
-            is_warn = is_warn or broker1_warn or broker2_warn
-
-            has_broker_values = raw_b1 != 0 or raw_b2 != 0
-            try:
-                has_transit_values = self._has_transit_values(row_model)
-            except (NumericParsingError, ValueError) as e:
-                # Transit fields contain unparseable text (e.g. a header
-                # label that leaked into a data cell).  Previously this
-                # discarded the entire row as a critical error — but the
-                # amount/total/broker fields may be perfectly valid.
-                # Downgrade to a warning so the financial data is preserved.
-                logger.warning(
-                    "Transit parse error (non-fatal): %s | Source: %s",
-                    e,
-                    source_info,
-                )
-                has_transit_values = True  # Assume transit might exist — don't drop
-                is_warn = True
-
-            if (
-                amt == 0
-                and tot == 0
-                and not has_broker_values
-                and not has_transit_values
-                and not is_add
-                and not is_critical
-            ):
-                continue
-
-            if is_excluded:
-                amt = Decimal("0.00")
-
-            inc, exp = self._resolve_flow(amt, is_add, is_ret)
-            comm, commission_warn = self._resolve_commission(row_model.commission)
-            is_warn = is_warn or commission_warn
-
-            pb_raw = row_model.percent_broker
-            pb_val = to_decimal_percent(pb_raw)
-            pb_val = self._abs_decimal(pb_val)
-
-            # Apply curator-specific broker logic via strategy
-            if curator_config:
-                pb2_raw = row_model.percent_broker2
-                pb_val, pb2_val, broker2_calc = strategy.apply(
-                    curator_config, pb_val, amt, tot, raw_b2, pb2_raw
-                )
-            else:
-                pb2_val = Decimal("0.00")
-                broker2_calc = Decimal("0.00")
-
-            pb2_val = self._abs_decimal(pb2_val)
-            broker2_calc = self._abs_decimal(broker2_calc)
-
-            is_warn = bool(row_model.is_template_warning or is_warn)
-            if is_warn:
+            if has_warn:
                 template_warning_count += 1
-            b1_val = abs(raw_b1)
-            b2_val = abs(raw_b2)
+            res.append(processed_row)
 
-            res.append(
-                self._build_result_row(
-                    r,
-                    inc=inc,
-                    exp=exp,
-                    comm=comm,
-                    tot=tot,
-                    pb_val=pb_val,
-                    b1_val=b1_val,
-                    b2_val=b2_val,
-                    pb2_val=pb2_val,
-                    broker2_calc=broker2_calc,
-                    is_critical=is_critical,
-                    is_warn=is_warn,
-                )
-            )
         if template_warning_count:
             logger.warning("Template warnings: %s row(s) affected", template_warning_count)
         return res

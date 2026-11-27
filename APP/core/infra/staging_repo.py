@@ -30,6 +30,26 @@ class DBWriterThread(threading.Thread):
 
     _WRITE_RETRIES = 1  # One retry on transient failure before giving up
 
+    def _collect_batch(self, first_item: Any) -> tuple[List[Any], bool]:
+        batch: List[Any] = [first_item]
+        while len(batch) < self.BATCH_SIZE:
+            try:
+                next_item = self.q.get_nowait()
+            except queue.Empty:
+                break
+            if next_item is None:
+                self.q.task_done()
+                return batch, True
+            batch.append(next_item)
+        return batch, False
+
+    def _acknowledge_batch(self, batch: List[Any]) -> None:
+        for _ in batch:
+            try:
+                self.q.task_done()
+            except ValueError:
+                self.logger.debug("task_done called on already drained batch item")
+
     def run(self) -> None:
         while self.running or not self.q.empty():
             batch: List[Any] = []
@@ -38,36 +58,19 @@ class DBWriterThread(threading.Thread):
                 if item is None:
                     self.q.task_done()
                     break
-                batch.append(item)
-                while len(batch) < self.BATCH_SIZE:
-                    try:
-                        next_item = self.q.get_nowait()
-                        if next_item is None:
-                            self.q.task_done()
-                            # Process remaining batch before exiting
-                            if batch:
-                                self._process_batch_with_retry(batch)
-                                for _ in batch:
-                                    self.q.task_done()
-                            return
-                        batch.append(next_item)
-                    except queue.Empty:
-                        break
-                self._process_batch_with_retry(batch)
-                for _ in batch:
-                    self.q.task_done()
+                batch, should_stop = self._collect_batch(item)
+                if batch:
+                    self._process_batch_with_retry(batch)
+                    self._acknowledge_batch(batch)
+                if should_stop:
+                    return
             except queue.Empty:
                 continue
             except Exception as e:
                 self.logger.error(f"Error in DBWriterThread: {e}", exc_info=True)
                 if self.error_callback is not None:
                     self.error_callback(e)
-                # Mark batch items as done to avoid blocking join()
-                for _ in batch:
-                    try:
-                        self.q.task_done()
-                    except ValueError:
-                        pass
+                self._acknowledge_batch(batch)
 
     def _process_batch_with_retry(self, batch: List[Any]) -> None:
         """Try to process a batch, retrying once on transient errors.
@@ -125,7 +128,7 @@ class DBWriterThread(threading.Thread):
                             original_value=amt_raw,
                         )
                     except Exception:
-                        pass
+                        self.logger.debug("Failed to record numeric coercion loss", exc_info=True)
 
                 all_data.append(
                     (
@@ -232,11 +235,11 @@ class StagingDataRepository:
 
     def get_consolidated_data(self, session_id: str) -> List[Dict[str, Any]]:
         sql = """
-            SELECT staging_data.raw_content_json, staging_data.employee_name, 
-                   staging_data.date_val, staging_data.row_index, source_files.file_path 
-            FROM staging_data 
-            JOIN source_files ON staging_data.file_id = source_files.id 
-            WHERE source_files.session_id = ? 
+            SELECT staging_data.raw_content_json, staging_data.employee_name,
+                   staging_data.date_val, staging_data.row_index, source_files.file_path
+            FROM staging_data
+            JOIN source_files ON staging_data.file_id = source_files.id
+            WHERE source_files.session_id = ?
             ORDER BY staging_data.employee_name, staging_data.date_val
         """
         results = []
@@ -277,48 +280,46 @@ class StagingDataRepository:
         """Fetch a paginated chunk of staging data with total count via SQL LIMIT / OFFSET."""
         conn = self.connection_manager.get_connection()
         try:
-            where_clauses = ["source_files.session_id = ?"]
-            params: List[Any] = [session_id]
+            pattern = f"%{search_query.strip()}%" if search_query else None
+            eff_filter = status_filter if (status_filter and status_filter.lower() != "all") else None
+            base_params: List[Any] = [
+                session_id,
+                pattern,
+                pattern,
+                pattern,
+                eff_filter,
+                eff_filter,
+            ]
 
-            if search_query:
-                q = f"%{search_query.strip()}%"
-                where_clauses.append(
-                    "(staging_data.raw_content_json LIKE ? OR staging_data.employee_name LIKE ?)"
-                )
-                params.extend([q, q])
-
-            if status_filter and status_filter.lower() != "all":
-                where_clauses.append("staging_data.source_type = ?")
-                params.append(status_filter)
-
-            where_sql = " AND ".join(where_clauses)
-
-            # Count total matching rows
-            count_sql = f"""
-                SELECT COUNT(*) FROM staging_data 
-                JOIN source_files ON staging_data.file_id = source_files.id 
-                WHERE {where_sql}
+            count_sql = """
+                SELECT COUNT(*) FROM staging_data
+                JOIN source_files ON staging_data.file_id = source_files.id
+                WHERE source_files.session_id = ?
+                  AND (? IS NULL OR staging_data.raw_content_json LIKE ? OR staging_data.employee_name LIKE ?)
+                  AND (? IS NULL OR staging_data.source_type = ?)
             """
-            cur = conn.execute(count_sql, params)
+            cur = conn.execute(count_sql, base_params)
             row = cur.fetchone()
             total_count = row[0] if row else 0
 
-            # Fetch page
-            fetch_sql = f"""
-                SELECT staging_data.raw_content_json, staging_data.employee_name, 
-                       staging_data.date_val, staging_data.row_index, source_files.file_path 
-                FROM staging_data 
-                JOIN source_files ON staging_data.file_id = source_files.id 
-                WHERE {where_sql}
+            fetch_sql = """
+                SELECT staging_data.raw_content_json, staging_data.employee_name,
+                       staging_data.date_val, staging_data.row_index, source_files.file_path
+                FROM staging_data
+                JOIN source_files ON staging_data.file_id = source_files.id
+                WHERE source_files.session_id = ?
+                  AND (? IS NULL OR staging_data.raw_content_json LIKE ? OR staging_data.employee_name LIKE ?)
+                  AND (? IS NULL OR staging_data.source_type = ?)
                 ORDER BY staging_data.id ASC
                 LIMIT ? OFFSET ?
             """
-            page_params = params + [limit, offset]
+            page_params = base_params + [limit, offset]
             results: List[Dict[str, Any]] = []
             for r in conn.execute(fetch_sql, page_params):
                 try:
                     d = json.loads(r["raw_content_json"])
                 except Exception:
+                    logging.debug("Skipping corrupt paginated staging row", exc_info=True)
                     continue
                 d.update(
                     {

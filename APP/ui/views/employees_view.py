@@ -150,11 +150,11 @@ def _build_add_employee_card(
         except Exception as ex:
             state.show_toast(f"Ошибка выбора файла: {ex}", "error")
 
-    def _on_pick_file() -> None:
+    def _on_pick_file(_e: Any = None) -> None:
         if hasattr(page, "run_task"):
             page.run_task(_pick_emp_file_async)
 
-    def _save_new_employee() -> None:
+    def _save_new_employee(_e: Any = None) -> None:
         name = (new_emp_name.value or "").strip()
         f_path = (new_emp_file.value or "").strip()
         if not name:
@@ -165,7 +165,7 @@ def _build_add_employee_card(
             new_emp_file.value = ""
             on_saved()
 
-    def _focus_new_emp_file() -> None:
+    def _focus_new_emp_file(_e: Any = None) -> None:
         if hasattr(page, "run_task"):
             page.run_task(new_emp_file.focus)
 
@@ -270,7 +270,7 @@ def build_employees_view(
         only_missing[0] = bool(e.control.value)
         _update_view()
 
-    def _refresh_data() -> None:
+    def _refresh_data(_e: Any = None) -> None:
         bridge.refresh_network_and_employees()
         _update_view()
 

@@ -199,17 +199,21 @@ def _db_schema(db_path: Path) -> dict[str, Any]:
     """Return table + column names, but no row data."""
     if not db_path.is_file():
         return {"present": False}
+    import re
     import sqlite3
 
+    ident_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     try:
         conn = sqlite3.connect(db_path)
         tables: dict[str, list[str]] = {}
         for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
-            cols = [row[1] for row in conn.execute(f"PRAGMA table_info('{name}')").fetchall()]
+            if not isinstance(name, str) or not ident_re.fullmatch(name):
+                continue
+            cols = [row[1] for row in conn.execute(f'PRAGMA table_info("{name}")').fetchall()]  # noqa: S608
             tables[name] = cols
         # Row counts only (no values).
         counts = {
-            name: conn.execute(f"SELECT COUNT(*) FROM '{name}'").fetchone()[0] for name in tables
+            name: conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0] for name in tables  # noqa: S608
         }
         conn.close()
         return {"present": True, "tables": tables, "row_counts": counts}

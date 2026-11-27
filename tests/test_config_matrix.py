@@ -31,7 +31,7 @@ from core.infra.config_schema import (
     classify_paths,
     validate_config_dict,
 )
-from ruamel.yaml import YAML
+from ruamel.yaml import YAML, YAMLError
 
 # ── helpers ─────────────────────────────────────────────────────────────
 
@@ -131,7 +131,7 @@ def test_corrupted_yaml_does_not_crash_pipeline(tmp_path: Path) -> None:
     bad = tmp_path / "config.yaml"
     bad.write_text("database: [unclosed", encoding="utf-8")
     yaml = YAML()
-    with pytest.raises(Exception):
+    with pytest.raises(YAMLError):
         # The parser is expected to raise; the caller (ConfigController)
         # wraps this in try/except and returns {}.
         with bad.open("r", encoding="utf-8") as f:

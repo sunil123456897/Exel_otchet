@@ -95,30 +95,32 @@ class ExcelReportWriter:
         """Write a complete multi-sheet report with Swiss Financial styling and atomic save."""
         opts = options or ExportOptions()
         wb = openpyxl.Workbook()
+        try:
+            total_rows_written = 0
+            for sheet_idx, sheet_spec in enumerate(sheets):
+                ws: Worksheet
+                active_sheet = wb.active
+                if sheet_idx == 0 and isinstance(active_sheet, Worksheet):
+                    ws = active_sheet
+                else:
+                    ws = wb.create_sheet(title=sheet_spec.name)
+                ws.title = sheet_spec.name
 
-        total_rows_written = 0
-        for sheet_idx, sheet_spec in enumerate(sheets):
-            ws: Worksheet
-            active_sheet = wb.active
-            if sheet_idx == 0 and isinstance(active_sheet, Worksheet):
-                ws = active_sheet
-            else:
-                ws = wb.create_sheet(title=sheet_spec.name)
-            ws.title = sheet_spec.name
+                if sheet_spec.tab_color:
+                    ws.sheet_properties.tabColor = sheet_spec.tab_color.lstrip("#")
 
-            if sheet_spec.tab_color:
-                ws.sheet_properties.tabColor = sheet_spec.tab_color.lstrip("#")
+                rows_in_sheet = self._populate_sheet(ws, sheet_spec, opts)
+                total_rows_written += rows_in_sheet
 
-            rows_in_sheet = self._populate_sheet(ws, sheet_spec, opts)
-            total_rows_written += rows_in_sheet
-
-        return self._save_workbook_atomic(
-            wb=wb,
-            target_path=target_path,
-            options=opts,
-            rows_written=total_rows_written,
-            raise_on_lock=False,
-        )
+            return self._save_workbook_atomic(
+                wb=wb,
+                target_path=target_path,
+                options=opts,
+                rows_written=total_rows_written,
+                raise_on_lock=False,
+            )
+        finally:
+            wb.close()
 
     def save_workbook(
         self,
@@ -178,57 +180,38 @@ class ExcelReportWriter:
 
         return data_rows_written
 
+    @staticmethod
+    def _coerce_cell_value(raw_val: Any, style: CellStyleKind) -> Any:
+        is_non_empty = raw_val is not None and str(raw_val).strip() != ""
+        if style == CellStyleKind.CURRENCY:
+            return float(parse_decimal(raw_val, quantize_cents=True, default_zero=True)) if is_non_empty else None
+        if style == CellStyleKind.NUMBER:
+            if not is_non_empty:
+                return None
+            parsed = parse_decimal(raw_val, quantize_cents=False, default_zero=True)
+            return int(parsed) if parsed == parsed.to_integral() else float(parsed)
+        if style == CellStyleKind.PERCENT:
+            if not is_non_empty:
+                return None
+            if isinstance(raw_val, (int, float)):
+                return float(raw_val)
+            num = float(parse_decimal(raw_val, quantize_cents=False, default_zero=True))
+            return num / 100.0 if isinstance(raw_val, str) and "%" in raw_val else num
+        return excel_safe_text(raw_val) if isinstance(raw_val, str) else raw_val
+
     def _write_and_style_cell(
         self,
         cell: Any,
         item: ReportCell | Any,
         is_odd: bool,
     ) -> None:
-        if isinstance(item, ReportCell):
-            cell_spec = item
-        else:
-            cell_spec = ReportCell(value=item)
-
-        raw_val = cell_spec.value
-        style = cell_spec.style
-        custom_fmt = cell_spec.number_format
-
-        val: Any
-        if style == CellStyleKind.CURRENCY:
-            if raw_val is not None and str(raw_val).strip() != "":
-                val = float(parse_decimal(raw_val, quantize_cents=True, default_zero=True))
-            else:
-                val = None
-        elif style == CellStyleKind.NUMBER:
-            if raw_val is not None and str(raw_val).strip() != "":
-                parsed = parse_decimal(raw_val, quantize_cents=False, default_zero=True)
-                val = int(parsed) if parsed == parsed.to_integral() else float(parsed)
-            else:
-                val = None
-        elif style == CellStyleKind.PERCENT:
-            if raw_val is not None and str(raw_val).strip() != "":
-                if isinstance(raw_val, (int, float)):
-                    val = float(raw_val)
-                elif isinstance(raw_val, str) and "%" in raw_val:
-                    val = (
-                        float(parse_decimal(raw_val, quantize_cents=False, default_zero=True))
-                        / 100.0
-                    )
-                else:
-                    val = float(parse_decimal(raw_val, quantize_cents=False, default_zero=True))
-            else:
-                val = None
-        elif isinstance(raw_val, str):
-            val = excel_safe_text(raw_val)
-        else:
-            val = raw_val
-
-        cell.value = val
+        cell_spec = item if isinstance(item, ReportCell) else ReportCell(value=item)
+        cell.value = self._coerce_cell_value(cell_spec.value, cell_spec.style)
         apply_cell_style(
             cell,
-            style_kind=style,
+            style_kind=cell_spec.style,
             is_odd_row=is_odd,
-            custom_format=custom_fmt,
+            custom_format=cell_spec.number_format,
             hyperlink=cell_spec.hyperlink,
         )
 

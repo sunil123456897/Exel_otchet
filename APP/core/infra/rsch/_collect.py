@@ -6,7 +6,7 @@ from copy import copy
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import openpyxl
 from python_calamine import CalamineWorkbook
@@ -135,6 +135,65 @@ def _build_row(
 
 
 
+def _parse_rsch_amount(
+    row_values: Sequence[Any],
+    col_idx: Optional[int],
+    ws_title: str,
+    row_idx: int,
+    field: str,
+    source_name: str,
+) -> Decimal:
+    raw_val = row_values[col_idx - 1] if col_idx and col_idx <= len(row_values) else None
+    return to_decimal_soft(
+        raw_val,
+        sheet=ws_title,
+        row_index=row_idx,
+        field=field,
+        source=f"rsch:{source_name}",
+        error_label="Некорректное числовое значение в РСЧ",
+        kind="rsch_amount_parse",
+        reason="Некорректное числовое значение в РСЧ; ячейка обнулена",
+    )
+
+
+def _advance_row_date(raw_date: Any, current_row_date: Optional[date]) -> Optional[date]:
+    explicit_row_date = _as_date(raw_date)
+    if explicit_row_date is not None:
+        return explicit_row_date
+    if raw_date not in (None, "") and str(raw_date).strip():
+        return None
+    return current_row_date
+
+
+def _make_collected_row(
+    *,
+    row_date: date,
+    executor: str,
+    account: str,
+    source: str,
+    source_path: Path,
+    sheet_title: str,
+    row_idx: int,
+    customer_left: str,
+    customer_right: str,
+    contractor_left: str,
+    contractor_right: str,
+    expense_comment: str,
+    income: Decimal,
+    expense: Decimal,
+) -> Dict[str, Any]:
+    swap_sides = income == 0 and expense != 0
+    comment = "" if (income != 0 and expense == 0) else expense_comment
+    c_left = customer_right if swap_sides else customer_left
+    c_right = customer_left if swap_sides else customer_right
+    k_left = contractor_right if swap_sides else contractor_left
+    k_right = contractor_left if swap_sides else contractor_right
+    return _build_row(
+        row_date, executor, account, source, source_path, sheet_title, row_idx,
+        c_left, c_right, k_left, k_right, comment, income, expense,
+    )
+
+
 def _collect_rows_from_sheet(
     ws: Any,  # openpyxl Worksheet or _CalamineWorksheetAdapter (duck-typed)
     target_date: Optional[date],
@@ -154,146 +213,50 @@ def _collect_rows_from_sheet(
     executor = _clean_executor_name(ws.title)
     rows: List[Dict[str, Any]] = []
     current_row_date: Optional[date] = None
+    date_col = col_map["date"]
 
     for row_idx in range(header_row_idx + 1, len(sheet_data) + 1):
         row_values = sheet_data[row_idx - 1]
-
-        date_col = col_map["date"]
         raw_date = row_values[date_col - 1] if date_col and date_col <= len(row_values) else None
-
-        explicit_row_date = _as_date(raw_date)
-        if explicit_row_date is not None:
-            current_row_date = explicit_row_date
-        elif raw_date not in (None, "") and str(raw_date).strip():
-            current_row_date = None
+        current_row_date = _advance_row_date(raw_date, current_row_date)
         if current_row_date is None:
             continue
-        row_date = current_row_date
-        if target_date and row_date != target_date:
+        if target_date and current_row_date != target_date:
             continue
-        if start_date and end_date and not (start_date <= row_date <= end_date):
+        if start_date and end_date and not (start_date <= current_row_date <= end_date):
             continue
 
-        income_col = col_map["income"]
-        raw_income = row_values[income_col - 1] if income_col and income_col <= len(row_values) else None
-        income = to_decimal_soft(
-            raw_income, sheet=ws.title, row_index=row_idx, field="income",
-            source=f"rsch:{source_name}",
-            error_label="Некорректное числовое значение в РСЧ",
-            kind="rsch_amount_parse",
-            reason="Некорректное числовое значение в РСЧ; ячейка обнулена",
-        )
-
-        expense_col = col_map["expense"]
-        raw_expense = row_values[expense_col - 1] if expense_col and expense_col <= len(row_values) else None
-        expense = to_decimal_soft(
-            raw_expense, sheet=ws.title, row_index=row_idx, field="expense",
-            source=f"rsch:{source_name}",
-            error_label="Некорректное числовое значение в РСЧ",
-            kind="rsch_amount_parse",
-            reason="Некорректное числовое значение в РСЧ; ячейка обнулена",
-        )
-
-        account = _cell_text_from_row(row_values, col_map["account"])
-        expense_comment = _cell_text_from_row(row_values, 10)
-        source = _format_source_label(source_name, ws.title, row_idx)
-
+        income = _parse_rsch_amount(row_values, col_map["income"], ws.title, row_idx, "income", source_name)
+        expense = _parse_rsch_amount(row_values, col_map["expense"], ws.title, row_idx, "expense", source_name)
         customer_left = _cell_text_from_row(row_values, col_map["project_left"])
         customer_right = _cell_text_from_row(row_values, col_map["project_right"])
         contractor_left = _cell_text_from_row(row_values, col_map["contractor_left"])
         contractor_right = _cell_text_from_row(row_values, col_map["contractor_right"])
-        has_business_text = any(
-            (
-                expense_comment,
-                customer_left,
-                customer_right,
-                contractor_left,
-                contractor_right,
-            )
-        )
-        if (
-            income == 0
-            and expense == 0
-            and not has_business_text
+        expense_comment = _cell_text_from_row(row_values, 10)
+
+        if income == 0 and expense == 0 and not any(
+            (expense_comment, customer_left, customer_right, contractor_left, contractor_right)
         ):
             continue
 
-        if income != 0 and expense != 0:
-            rows.append(
-                _build_row(
-                    row_date,
-                    executor,
-                    account,
-                    source,
-                    source_path,
-                    ws.title,
-                    row_idx,
-                    customer_left,
-                    customer_right,
-                    contractor_left,
-                    contractor_right,
-                    expense_comment,
-                    income,
-                    expense,
-                )
+        rows.append(
+            _make_collected_row(
+                row_date=current_row_date,
+                executor=executor,
+                account=_cell_text_from_row(row_values, col_map["account"]),
+                source=_format_source_label(source_name, ws.title, row_idx),
+                source_path=source_path,
+                sheet_title=ws.title,
+                row_idx=row_idx,
+                customer_left=customer_left,
+                customer_right=customer_right,
+                contractor_left=contractor_left,
+                contractor_right=contractor_right,
+                expense_comment=expense_comment,
+                income=income,
+                expense=expense,
             )
-        elif income != 0:
-            rows.append(
-                _build_row(
-                    row_date,
-                    executor,
-                    account,
-                    source,
-                    source_path,
-                    ws.title,
-                    row_idx,
-                    customer_left,
-                    customer_right,
-                    contractor_left,
-                    contractor_right,
-                    "",
-                    income,
-                    Decimal("0"),
-                )
-            )
-        elif expense != 0:
-            rows.append(
-                _build_row(
-                    row_date,
-                    executor,
-                    account,
-                    source,
-                    source_path,
-                    ws.title,
-                    row_idx,
-                    customer_right,
-                    customer_left,
-                    contractor_right,
-                    contractor_left,
-                    expense_comment,
-                    Decimal("0"),
-                    expense,
-                )
-            )
-        else:
-            rows.append(
-                _build_row(
-                    row_date,
-                    executor,
-                    account,
-                    source,
-                    source_path,
-                    ws.title,
-                    row_idx,
-                    customer_left,
-                    customer_right,
-                    contractor_left,
-                    contractor_right,
-                    expense_comment,
-                    Decimal("0"),
-                    Decimal("0"),
-                )
-            )
+        )
 
     return rows
 

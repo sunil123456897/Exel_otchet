@@ -186,6 +186,57 @@ def card_container(
     )
 
 
+_BADGE_VARIANTS: tuple[
+    tuple[tuple[str, ...], str, str, str, str, ft.IconData], ...
+] = (
+    (
+        ("success", "verified", "ok"),
+        AppTheme.SUCCESS_BG,
+        "#166534",
+        AppTheme.SUCCESS_DARK_BG,
+        AppTheme.SUCCESS_DARK_FG,
+        ft.Icons.CHECK_CIRCLE_OUTLINE,
+    ),
+    (
+        ("warning", "review"),
+        AppTheme.WARNING_BG,
+        "#854d0e",
+        AppTheme.WARNING_DARK_BG,
+        AppTheme.WARNING_DARK_FG,
+        ft.Icons.HELP_OUTLINE,
+    ),
+    (
+        ("error", "mismatch", "failed"),
+        AppTheme.ERROR_BG,
+        "#991b1b",
+        AppTheme.ERROR_DARK_BG,
+        AppTheme.ERROR_DARK_FG,
+        ft.Icons.ERROR_OUTLINE,
+    ),
+    (
+        ("info",),
+        AppTheme.INFO_BG,
+        "#0369a1",
+        "#1e3a8a",
+        "#bfdbfe",
+        ft.Icons.INFO_OUTLINE,
+    ),
+)
+
+
+def _resolve_badge_style(
+    status_type: str, dark_mode: bool
+) -> tuple[str, str, ft.IconData | None]:
+    for keys, l_bg, l_fg, d_bg, d_fg, icon in _BADGE_VARIANTS:
+        if status_type in keys:
+            return (d_bg if dark_mode else l_bg, d_fg if dark_mode else l_fg, icon)
+    return (
+        ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE),
+        ft.Colors.ON_SURFACE,
+        None,
+    )
+
+
 def status_badge(
     text: str,
     status_type: str = "success",
@@ -193,27 +244,7 @@ def status_badge(
     dark_mode: bool = False,
 ) -> ft.Container:
     """Render a compact accounting status pill badge."""
-    if status_type in ("success", "verified", "ok"):
-        bg = AppTheme.SUCCESS_DARK_BG if dark_mode else AppTheme.SUCCESS_BG
-        fg = AppTheme.SUCCESS_DARK_FG if dark_mode else "#166534"
-        default_icon = ft.Icons.CHECK_CIRCLE_OUTLINE
-    elif status_type in ("warning", "review"):
-        bg = AppTheme.WARNING_DARK_BG if dark_mode else AppTheme.WARNING_BG
-        fg = AppTheme.WARNING_DARK_FG if dark_mode else "#854d0e"
-        default_icon = ft.Icons.HELP_OUTLINE
-    elif status_type in ("error", "mismatch", "failed"):
-        bg = AppTheme.ERROR_DARK_BG if dark_mode else AppTheme.ERROR_BG
-        fg = AppTheme.ERROR_DARK_FG if dark_mode else "#991b1b"
-        default_icon = ft.Icons.ERROR_OUTLINE
-    elif status_type == "info":
-        bg = "#1e3a8a" if dark_mode else AppTheme.INFO_BG
-        fg = "#bfdbfe" if dark_mode else "#0369a1"
-        default_icon = ft.Icons.INFO_OUTLINE
-    else:
-        bg = ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE)
-        fg = ft.Colors.ON_SURFACE
-        default_icon = None
-
+    bg, fg, default_icon = _resolve_badge_style(status_type, dark_mode)
     chosen_icon = icon if icon is not None else default_icon
 
     row_controls: list[ft.Control] = []

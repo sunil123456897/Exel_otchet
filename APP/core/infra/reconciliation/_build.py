@@ -14,39 +14,34 @@ from core.infra.utils import atomic_save_workbook, is_file_writable, path_exists
 from ._types import RschReconciliationRow, ReconciliationRow
 from ._utils import (
     _COMBINED_SHEET_PRIORITY,
+    _HEADER_FILL,
+    _HEADER_FONT,
+    _MASTER_EXPENSE_FILL,
+    _STATUS_ERROR_FILL,
+    _STATUS_FONT,
+    _STATUS_OK_FILL,
+    _STATUS_REVIEW_FILL,
+    _SUMMARY_REASON_LABELS,
+    _THIN_BORDER,
+    REASON_HEADER,
+    REASON_NO_CURATOR,
+    RSCH_HEADERS,
+    STATUS_HEADER,
+    STATUS_REVIEW,
+    STATUS_VERIFIED,
     _is_numeric_header,
     _is_percent_header,
     _normalize_text,
-    _HEADER_FILL,
-    _HEADER_FONT,
-    _THIN_BORDER,
-    _STATUS_OK_FILL,
-    _STATUS_REVIEW_FILL,
-    _STATUS_ERROR_FILL,
-    _STATUS_FONT,
-    _MASTER_EXPENSE_FILL,
-    STATUS_VERIFIED,
-    STATUS_REVIEW,
-    REASON_HEADER,
-    STATUS_HEADER,
-    REASON_NO_CURATOR,
-    RSCH_HEADERS,
-    _SUMMARY_REASON_LABELS,
 )
-from ._resolve import (
-    _resolve_target_date,
-    _resolve_combined_target_date,
-    _find_sheet,
-    _local_read_path,
-)
+from ._resolve import _find_sheet, _local_read_path, _resolve_combined_target_date, _resolve_target_date
 from ._collect import (
+    _build_reconciliation_rows,
     _collect_master_rows,
     _collect_rsch_rows,
+    _cooccurrence_upgrade,
     _master_values,
     _rsch_values,
-    _build_reconciliation_rows,
     _suppress_rsch_rows_matched_by_excluded_master_filters,
-    _cooccurrence_upgrade,
 )
 
 
@@ -66,18 +61,12 @@ def _write_headers(ws: Worksheet, headers: list[str]) -> None:
 
 def _update_column_widths(widths: dict[int, int], values: list[Any]) -> None:
     for col_idx, value in enumerate(values, start=1):
-        widths[col_idx] = max(
-            widths.get(col_idx, 0),
-            len(str(value)) if value is not None else 0,
-        )
+        widths[col_idx] = max(widths.get(col_idx, 0), len(str(value)) if value is not None else 0)
 
 
 def _apply_column_widths(ws: Worksheet, widths: dict[int, int]) -> None:
     wide_text_headers = ("заказчик", "исполнитель", "контрагент", "комментар", "источник")
-    compact_min_widths = {
-        "статус": 14,
-        "причина": 18,
-    }
+    compact_min_widths = {"статус": 14, "причина": 18}
     for col_idx in range(1, ws.max_column + 1):
         header = _normalize_text(ws.cell(1, col_idx).value)
         max_len = widths.get(col_idx, 0)
@@ -86,10 +75,32 @@ def _apply_column_widths(ws: Worksheet, widths: dict[int, int]) -> None:
             if key in header:
                 min_width = max(min_width, width)
         max_width = 70 if any(key in header for key in wide_text_headers) else 45
-        ws.column_dimensions[get_column_letter(col_idx)].width = max(
-            min_width,
-            min(max_width, max_len + 2),
+        ws.column_dimensions[get_column_letter(col_idx)].width = max(min_width, min(max_width, max_len + 2))
+
+
+def _style_reconciliation_row_cells(
+    ws: Worksheet,
+    row_idx: int,
+    headers: list[str],
+    status_col: int,
+    row_fill: PatternFill,
+) -> None:
+    for col_idx, header in enumerate(headers, start=1):
+        cell = ws.cell(row_idx, col_idx)
+        cell.border = _THIN_BORDER
+        cell.alignment = Alignment(
+            horizontal="right" if _is_numeric_header(header) else "left",
+            vertical="top",
+            wrap_text=True,
         )
+        if _is_numeric_header(header):
+            cell.number_format = "#,##0.00"
+        if _is_percent_header(header):
+            cell.number_format = "0.##%"
+        if col_idx != status_col:
+            cell.fill = row_fill
+        if _normalize_text(header) == "расход" and cell.value not in (None, "", 0):
+            cell.fill = _MASTER_EXPENSE_FILL
 
 
 def _append_reconciliation_row(
@@ -111,26 +122,9 @@ def _append_reconciliation_row(
         _update_column_widths(column_widths, values)
     ws.append(values)
     row_idx = ws.max_row
-    is_even = row_idx % 2 == 0
-    row_fill = (
-        PatternFill("solid", fgColor="FFF2F2F2")
-        if is_even
-        else PatternFill("solid", fgColor="FFFFFFFF")
-    )
-    for col_idx, header in enumerate(headers, start=1):
-        cell = ws.cell(row_idx, col_idx)
-        cell.border = _THIN_BORDER
-        cell.alignment = Alignment(
-            horizontal="right" if _is_numeric_header(header) else "left",
-            vertical="top",
-            wrap_text=True,
-        )
-        if _is_numeric_header(header):
-            cell.number_format = "#,##0.00"
-        if _is_percent_header(header):
-            cell.number_format = "0.##%"
-        if col_idx != status_col:
-            cell.fill = row_fill
+    row_fill = PatternFill("solid", fgColor="FFF2F2F2" if row_idx % 2 == 0 else "FFFFFFFF")
+    _style_reconciliation_row_cells(ws, row_idx, headers, status_col, row_fill)
+
     status_cell = ws.cell(row_idx, status_col)
     status_cell.fill = {
         STATUS_VERIFIED: _STATUS_OK_FILL,
@@ -140,20 +134,16 @@ def _append_reconciliation_row(
     status_cell.alignment = Alignment(horizontal="center", vertical="center")
     if row.reason:
         status_cell.comment = Comment(_reason_label(row.reason), "Master-Report")
-    source_link = row.master.source_link if row.master is not None else None
-    if source_link is None and row.rsch is not None:
-        source_link = row.rsch.source_link
+
+    source_link = (
+        row.master.source_link
+        if row.master is not None
+        else (row.rsch.source_link if row.rsch is not None else None)
+    )
     if source_link:
         cell = ws.cell(row_idx, 1)
         if isinstance(cell, Cell):
             apply_cell_hyperlink(cell, source_link)
-    for col_idx, header in enumerate(headers, start=1):
-        if _normalize_text(header) == "расход" and ws.cell(row_idx, col_idx).value not in (
-            None,
-            "",
-            0,
-        ):
-            ws.cell(row_idx, col_idx).fill = _MASTER_EXPENSE_FILL
 
 
 def _build_workbook(
@@ -329,10 +319,7 @@ def build_reconciliation_report(
             master_wb = load_workbook(master_read_path, data_only=True)
             rsch_wb = load_workbook(rsch_read_path, data_only=True)
             effective_date, master_headers, rows = _build_reconciliation_sheet_data(
-                master_wb,
-                rsch_wb,
-                target_date,
-                alias_repo=alias_repo,
+                master_wb, rsch_wb, target_date, alias_repo=alias_repo
             )
             wb_out = _build_workbook(effective_date, rows, master_headers)
             output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -340,12 +327,9 @@ def build_reconciliation_report(
             atomic_save_workbook(wb_out, output_path)
             return len(rows)
         finally:
-            if master_wb is not None:
-                master_wb.close()
-            if rsch_wb is not None:
-                rsch_wb.close()
-            if wb_out is not None:
-                wb_out.close()
+            for wb in (master_wb, rsch_wb, wb_out):
+                if wb is not None:
+                    wb.close()
 
 
 def _collect_all_combined_sheet_rows(
@@ -361,18 +345,13 @@ def _collect_all_combined_sheet_rows(
         if not path_exists_with_timeout(master_path):
             raise FileNotFoundError(f"Не найден мастер-отчет {sheet_name}: {master_path}")
         with _local_read_path(master_path, drive_letters) as master_read_path:
-            master_wb = None
+            master_wb = load_workbook(master_read_path, data_only=True)
             try:
-                master_wb = load_workbook(master_read_path, data_only=True)
                 _, master_headers, rows = _build_reconciliation_sheet_data(
-                    master_wb,
-                    rsch_wb,
-                    effective_target_date,
-                    alias_repo=alias_repo,
+                    master_wb, rsch_wb, effective_target_date, alias_repo=alias_repo
                 )
             finally:
-                if master_wb is not None:
-                    master_wb.close()
+                master_wb.close()
         sheet_rows.append((sheet_name, master_headers, rows))
     return sheet_rows
 
@@ -393,6 +372,34 @@ def _apply_global_cooccurrence(
     return new_sheet_rows
 
 
+def _collect_rsch_only_owners(
+    sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]], master_keys: Any
+) -> dict[str, str]:
+    rsch_only_owners: dict[str, str] = {}
+    curator_routing = _build_curator_routing(master_keys)
+    if not curator_routing:
+        return rsch_only_owners
+    for _, _, rows in sheet_rows:
+        for row in rows:
+            if _is_rsch_only_no_curator_row(row) and row.rsch is not None:
+                owner = _infer_rsch_row_owner(row.rsch, curator_routing)
+                if owner:
+                    rsch_only_owners[row.rsch.row_id] = owner
+    return rsch_only_owners
+
+
+def _unique_combined_sheet_title(wb_out: Workbook, sheet_name: str) -> str:
+    truncated = sheet_name[:31]
+    if truncated not in wb_out.sheetnames:
+        return truncated
+    n = 2
+    while True:
+        alt = f"{truncated[:28]}({n})"
+        if alt not in wb_out.sheetnames:
+            return alt
+        n += 1
+
+
 def _render_combined_sheets(
     wb_out: Workbook,
     default_ws: Worksheet,
@@ -402,15 +409,7 @@ def _render_combined_sheets(
     matched_rsch_ids = {
         row_id for _, _, rows in sheet_rows for row_id in _matched_rsch_row_ids(rows)
     }
-    rsch_only_owners: dict[str, str] = {}
-    curator_routing = _build_curator_routing(master_keys)
-    if curator_routing:
-        for _, _, rows in sheet_rows:
-            for row in rows:
-                if _is_rsch_only_no_curator_row(row) and row.rsch is not None:
-                    owner = _infer_rsch_row_owner(row.rsch, curator_routing)
-                    if owner:
-                        rsch_only_owners[row.rsch.row_id] = owner
+    rsch_only_owners = _collect_rsch_only_owners(sheet_rows, master_keys)
 
     seen_unmatched_rsch_ids: set[str] = set()
     counts: dict[str, int] = {}
@@ -426,16 +425,7 @@ def _render_combined_sheets(
 
         ws = default_ws if idx == 0 else wb_out.create_sheet()
         assert ws is not None
-        truncated = sheet_name[:31]
-        if truncated in wb_out.sheetnames:
-            n = 2
-            while True:
-                alt = f"{truncated[:28]}({n})"
-                if alt not in wb_out.sheetnames:
-                    truncated = alt
-                    break
-                n += 1
-        ws.title = truncated
+        ws.title = _unique_combined_sheet_title(wb_out, sheet_name)
         _write_reconciliation_sheet(ws, rows, master_headers)
         counts[sheet_name] = len(rows)
     return counts

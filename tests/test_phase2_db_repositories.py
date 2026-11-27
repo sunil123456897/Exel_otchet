@@ -9,6 +9,7 @@ classes of regressions without needing the full ingestion pipeline.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -144,7 +145,7 @@ def test_transaction_rollback_on_duplicate_session(repo):
     must not corrupt the row — the second insert raises and rolls back."""
     session_id = "s-dup"
     repo.save_session(session_id, {"type": "daily"})
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.IntegrityError):
         repo.save_session(session_id, {"type": "monthly"})
     # Original metadata survives.
     status = repo.get_session_status(session_id)

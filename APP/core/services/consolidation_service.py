@@ -92,7 +92,12 @@ class ConsolidationService:
         )
 
         on_progress(10.0)
-        res = self.engine.consolidate(req, cancel_event=cancel_event)
+        res = self.engine.consolidate(
+            req,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+            on_current_file=on_current_file,
+        )
         on_progress(100.0)
 
         if res.success:

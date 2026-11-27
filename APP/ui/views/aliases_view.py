@@ -157,10 +157,7 @@ def _build_add_card(
         width=200,
     )
 
-    state.pending_alias_master = ""
-    state.pending_alias_rsch = ""
-
-    def _save_new_alias() -> None:
+    def _save_new_alias(_e: Any = None) -> None:
         m_val = master_input.value.strip() if master_input.value else ""
         r_val = rsch_input.value.strip() if rsch_input.value else ""
         n_val = notes_input.value.strip() if notes_input.value else ""
@@ -170,12 +167,14 @@ def _build_add_card(
             return
 
         if bridge.save_alias(m_val, r_val, n_val):
+            state.pending_alias_master = ""
+            state.pending_alias_rsch = ""
             master_input.value = ""
             rsch_input.value = ""
             notes_input.value = ""
             on_added()
 
-    def _focus_rsch() -> None:
+    def _focus_rsch(_e: Any = None) -> None:
         if hasattr(page, "run_task"):
             page.run_task(rsch_input.focus)
 

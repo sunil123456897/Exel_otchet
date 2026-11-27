@@ -52,6 +52,8 @@ def main() -> None:
             print(f"Bootstrap failed: {e}", file=sys.stderr)
             logger.critical(f"Bootstrap failed: {e}")
             sys.exit(1)
+        if app_ctl is None:
+            raise RuntimeError("Bootstrap failed to initialize AppController")
         done = threading.Event()
 
         def on_comp(ok: bool, msg: str, path: Optional[Path]) -> None:

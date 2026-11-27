@@ -1,6 +1,6 @@
 import logging
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.utils import get_column_letter
@@ -221,6 +221,22 @@ def detect_header_columns(ws: Worksheet) -> tuple[dict[str, int], set[int], set[
     return cols, num_indices, percent_broker_cols
 
 
+def _lookup_warning_target_col(
+    ws: Worksheet,
+    warning_info: dict[str, Any] | None,
+    cache: dict[Any, Any],
+) -> int | None:
+    if not warning_info:
+        return None
+    cache_key = (
+        str(warning_info.get("kind") or ""),
+        str(warning_info.get("reason") or ""),
+    )
+    if cache_key not in cache:
+        cache[cache_key] = _get_warning_target_column(ws, warning_info)
+    return cast(int | None, cache[cache_key])
+
+
 def apply_cell_styling(
     ws: Worksheet,
     rows_data: list[dict[str, Any]],
@@ -244,53 +260,81 @@ def apply_cell_styling(
         is_warning = warning_info is not None
         fill_row = st.fill_odd if (r_idx + 1) % 2 == 1 else st.fill_even
         is_return = _is_return_row(rows_data, data_idx, return_keywords)
-        warning_target_col = None
-        if warning_info:
-            warning_cache_key = (
-                str(warning_info.get("kind") or ""),
-                str(warning_info.get("reason") or ""),
-            )
-            warning_target_col = warning_target_cache.get(warning_cache_key)
-            if warning_cache_key not in warning_target_cache:
-                warning_target_col = _get_warning_target_column(ws, warning_info)
-                warning_target_cache[warning_cache_key] = warning_target_col
+        warning_target_col = _lookup_warning_target_col(ws, warning_info, warning_target_cache)
 
         i_val, e_val, t_val, c_val = _extract_money_snapshot(row_cells, cols)
-
         is_critical = (
             rows_data[data_idx].get("is_critical", False)
             if 0 <= data_idx < len(rows_data)
             else False
         )
         is_math_err = _is_math_error(is_return, i_val, e_val, t_val, c_val)
+        warn_kind = warning_info.get("kind") if warning_info else None
 
         for c_idx, cell in enumerate(row_cells, 1):
             _apply_base_cell_style(cell, is_critical, is_math_err, fill_row, st)
-
             if c_idx in num_indices:
                 format_numeric_cell(
-                    cell,
-                    c_idx,
-                    cols,
-                    ws,
-                    percent_broker_cols,
-                    is_warning,
-                    is_critical,
-                    st,
-                    warning_target_col,
-                    warning_info.get("kind") if warning_info else None,
-                    is_math_err,
+                    cell, c_idx, cols, ws, percent_broker_cols, is_warning,
+                    is_critical, st, warning_target_col, warn_kind, is_math_err,
                 )
             else:
                 _apply_non_numeric_warning_fill(
-                    cell,
-                    c_idx,
-                    is_warning,
-                    is_critical,
-                    warning_target_col,
-                    source_col,
-                    st,
+                    cell, c_idx, is_warning, is_critical, warning_target_col, source_col, st
                 )
+
+
+def _apply_income_expense_highlight(
+    cell: Cell | MergedCell,
+    val: Any,
+    c_idx: int,
+    cols: dict[str, int],
+    is_critical: bool,
+    is_math_err: bool,
+    st: ExcelStyles,
+) -> None:
+    if not isinstance(val, (int, float, Decimal)):
+        return
+    if c_idx == cols["приход"] and val > 0.01:
+        if not is_critical and not is_math_err:
+            cell.fill = st.fill_income
+        cell.font = st.font_income
+    elif c_idx == cols["расход"] and abs(float(val)) > 0.01:
+        if not is_critical and not is_math_err:
+            cell.fill = st.fill_expense
+        cell.font = st.font_expense
+
+
+def _normalize_broker_percent_cell(cell: Cell | MergedCell, val: Any, st: ExcelStyles) -> bool:
+    is_percent_err = False
+    try:
+        v_float = float(val)
+        if abs(v_float) <= 1.0:
+            cell.value = v_float
+        elif abs(v_float) <= 100.0:
+            cell.value = v_float / 100.0
+        else:
+            is_percent_err = True
+            cell.value = v_float
+    except (ValueError, TypeError):
+        is_percent_err = True
+        cell.value = val
+
+    if is_percent_err:
+        cell.fill = st.fill_warning
+    return is_percent_err
+
+
+def _resolve_numeric_format(header_lower: str, cell_val: Any, is_percent_err: bool) -> str:
+    if "%" in header_lower and "посред" in header_lower:
+        if is_percent_err:
+            return "General" if isinstance(cell_val, str) else "#,##0.00"
+        return "0.##%" if "посредник 2" in header_lower else "0.00%"
+    if "комиссия" in header_lower:
+        return _commission_percent_format(cell_val)
+    if "транзит" in header_lower:
+        return "#,##0"
+    return "#,##0.00"
 
 
 def format_numeric_cell(
@@ -307,51 +351,13 @@ def format_numeric_cell(
     is_math_err: bool = False,
 ) -> None:
     val: Any = cell.value or 0
-
-    if c_idx == cols["приход"] and isinstance(val, (int, float, Decimal)) and val > 0.01:
-        if not is_critical and not is_math_err:
-            cell.fill = st.fill_income
-        cell.font = st.font_income
-    elif (
-        c_idx == cols["расход"]
-        and isinstance(val, (int, float, Decimal))
-        and abs(float(val)) > 0.01
-    ):
-        if not is_critical and not is_math_err:
-            cell.fill = st.fill_expense
-        cell.font = st.font_expense
-
-    is_percent_err = False
-    if c_idx in percent_broker_cols:
-        try:
-            v_float = float(val)
-            if abs(v_float) <= 1.0:
-                cell.value = v_float
-            elif abs(v_float) <= 100.0:
-                cell.value = v_float / 100.0
-            else:
-                is_percent_err = True
-                cell.value = v_float
-        except (ValueError, TypeError):
-            is_percent_err = True
-            cell.value = val
-
-        if is_percent_err:
-            cell.fill = st.fill_warning
-
+    _apply_income_expense_highlight(cell, val, c_idx, cols, is_critical, is_math_err, st)
+    is_percent_err = (
+        _normalize_broker_percent_cell(cell, val, st) if c_idx in percent_broker_cols else False
+    )
     h = str(ws.cell(1, c_idx).value or "").lower()
-    if "%" in h and "посред" in h:
-        fmt = "General" if is_percent_err and isinstance(cell.value, str) else "#,##0.00"
-        if not is_percent_err:
-            fmt = "0.##%" if "посредник 2" in h else "0.00%"
-    elif "комиссия" in h:
-        fmt = _commission_percent_format(cell.value)
-    elif "транзит" in h:
-        fmt = "#,##0"
-    else:
-        fmt = "#,##0.00"
-
-    cell.alignment, cell.number_format = st.align_right, fmt
+    cell.alignment = st.align_right
+    cell.number_format = _resolve_numeric_format(h, cell.value, is_percent_err)
 
     if is_warning and not is_critical and warning_target_col == c_idx:
         cell.fill = st.fill_warning

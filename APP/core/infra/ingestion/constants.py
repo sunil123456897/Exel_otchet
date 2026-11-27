@@ -98,3 +98,22 @@ STRICT_HELPER_HEADERS = frozenset(
         "список р/с",
     }
 )
+
+DEFAULT_SH1_MARKERS: dict[str, str] = {
+    "source": "Источник",
+    "amount": "сумма платежа",
+    "broker1": "посредник 1(кэш)",
+    "broker2": "посредник 2",
+    "commission": "комиссия",
+    "contractor": "Исполнитель",
+    "currency": "валюта",
+    "currency_amount": "сумма",
+    "exchange_rate": "курс",
+    "customer": "Заказчик",
+    "expense": "расход",
+    "filters": "фильтры",
+    "income": "приход",
+    "percent_broker": "% посредника",
+    "transit_obligation": "отправка транзитных обязательств",
+    "total": "итог",
+}

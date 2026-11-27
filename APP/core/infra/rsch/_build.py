@@ -44,6 +44,87 @@ from ._template import (
 logger = logging.getLogger(__name__)
 
 
+def _copy_rsch_header_and_view(
+    wb_ws: Worksheet,
+    template_ws: Worksheet,
+    headers: List[str],
+    style_layout: Dict[str, Any],
+    column_widths: dict[int, int],
+    is_table: bool,
+) -> None:
+    wb_ws.append(headers)
+    _update_column_widths(column_widths, headers)
+    for col_idx, _ in enumerate(headers, start=1):
+        header_source = template_ws.cell(1, style_layout["header_cols"][col_idx])
+        _copy_style(header_source, wb_ws.cell(1, col_idx))
+        col = get_column_letter(col_idx)
+        width_source_col = get_column_letter(style_layout["width_cols"][col_idx])
+        src_dim = template_ws.column_dimensions.get(width_source_col)
+        if src_dim and src_dim.width:
+            wb_ws.column_dimensions[col].width = src_dim.width
+
+    wb_ws.freeze_panes = template_ws.freeze_panes
+    wb_ws.sheet_view.zoomScale = template_ws.sheet_view.zoomScale
+    wb_ws.sheet_view.showGridLines = template_ws.sheet_view.showGridLines
+    wb_ws.sheet_format.defaultRowHeight = template_ws.sheet_format.defaultRowHeight
+    header_height = template_ws.row_dimensions[1].height
+    if header_height:
+        wb_ws.row_dimensions[1].height = header_height
+    _ensure_header_style(wb_ws, style_layout["legacy_template"], is_table)
+
+
+def _rsch_row_values(row: Dict[str, Any], is_table: bool) -> List[Any]:
+    base = [
+        _excel_safe_text(row["executor"]),
+        _excel_safe_text(row["customer"]),
+        _excel_safe_text(row["contractor"]),
+        _excel_safe_text(row["comment"]),
+        row["income"],
+        row["expense"],
+        _excel_safe_text(row["account"]),
+        _excel_safe_text(row["source"]),
+    ]
+    return [row["date"], *base] if is_table else base
+
+
+def _write_rsch_total_row(
+    ws_out: Worksheet,
+    template_ws: Worksheet,
+    headers: List[str],
+    style_layout: Dict[str, Any],
+    is_table: bool,
+) -> None:
+    income_col = 6 if is_table else 5
+    expense_col = 7 if is_table else 6
+    total_row_idx = ws_out.max_row + 1
+    ws_out.cell(total_row_idx, 1, "ИТОГО:")
+    income_letter = get_column_letter(income_col)
+    expense_letter = get_column_letter(expense_col)
+
+    if total_row_idx > 2:
+        ws_out.cell(total_row_idx, income_col, f"=SUM({income_letter}2:{income_letter}{total_row_idx - 1})")
+        ws_out.cell(total_row_idx, expense_col, f"=SUM({expense_letter}2:{expense_letter}{total_row_idx - 1})")
+    else:
+        ws_out.cell(total_row_idx, income_col, Decimal("0"))
+        ws_out.cell(total_row_idx, expense_col, Decimal("0"))
+
+    template_total_row_idx = _find_total_row(template_ws)
+    if template_total_row_idx:
+        for col_idx in range(1, len(headers) + 1):
+            _copy_style(
+                template_ws.cell(template_total_row_idx, style_layout["total_cols"][col_idx]),
+                ws_out.cell(total_row_idx, col_idx),
+            )
+    _ensure_total_row_style(
+        ws_out,
+        total_row_idx,
+        style_layout["total_amount_formats"],
+        force_normalize=style_layout["legacy_template"],
+        is_table=is_table,
+    )
+    ws_out.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, total_row_idx - 1)}"
+
+
 def _write_rsch_sheet(
     wb_out: Workbook,
     template_ws: Worksheet,
@@ -59,28 +140,8 @@ def _write_rsch_sheet(
 
     style_layout = _resolve_template_style_layout(template_ws, is_table)
     headers = RSCH_TABLE_HEADERS if is_table else RSCH_HEADERS
-    ws_out.append(headers)
     column_widths: dict[int, int] = {}
-    _update_column_widths(column_widths, headers)
-
-    for col_idx, _ in enumerate(headers, start=1):
-        header_source = template_ws.cell(1, style_layout["header_cols"][col_idx])
-        _copy_style(header_source, ws_out.cell(1, col_idx))
-        col = get_column_letter(col_idx)
-        width_source_col = get_column_letter(style_layout["width_cols"][col_idx])
-        src_dim = template_ws.column_dimensions.get(width_source_col)
-        if src_dim and src_dim.width:
-            ws_out.column_dimensions[col].width = src_dim.width
-
-    ws_out.freeze_panes = template_ws.freeze_panes
-    ws_out.sheet_view.zoomScale = template_ws.sheet_view.zoomScale
-    ws_out.sheet_view.showGridLines = template_ws.sheet_view.showGridLines
-    ws_out.sheet_format.defaultRowHeight = template_ws.sheet_format.defaultRowHeight
-    header_height = template_ws.row_dimensions[1].height
-    if header_height:
-        ws_out.row_dimensions[1].height = header_height
-
-    _ensure_header_style(ws_out, style_layout["legacy_template"], is_table)
+    _copy_rsch_header_and_view(ws_out, template_ws, headers, style_layout, column_widths, is_table)
 
     template_data_row_idx = 2 if template_ws.max_row >= 2 else 1
     data_style_snapshots: Dict[int, _StyleSnapshot] = {
@@ -90,103 +151,32 @@ def _write_rsch_sheet(
         for col_idx in range(1, len(headers) + 1)
     }
 
-    income_col = 6 if is_table else 5
-    expense_col = 7 if is_table else 6
     hyperlink_source_col = 9 if is_table else 8
+    from copy import copy
 
     for row in rows:
-        if is_table:
-            values = [
-                row["date"],
-                _excel_safe_text(row["executor"]),
-                _excel_safe_text(row["customer"]),
-                _excel_safe_text(row["contractor"]),
-                _excel_safe_text(row["comment"]),
-                row["income"],
-                row["expense"],
-                _excel_safe_text(row["account"]),
-                _excel_safe_text(row["source"]),
-            ]
-        else:
-            values = [
-                _excel_safe_text(row["executor"]),
-                _excel_safe_text(row["customer"]),
-                _excel_safe_text(row["contractor"]),
-                _excel_safe_text(row["comment"]),
-                row["income"],
-                row["expense"],
-                _excel_safe_text(row["account"]),
-                _excel_safe_text(row["source"]),
-            ]
+        values = _rsch_row_values(row, is_table)
         _update_column_widths(column_widths, values)
         ws_out.append(values)
         curr_idx = ws_out.max_row
         for col_idx in range(1, len(headers) + 1):
-            _apply_style_snapshot(
-                ws_out.cell(curr_idx, col_idx),
-                data_style_snapshots[col_idx],
-            )
-
+            _apply_style_snapshot(ws_out.cell(curr_idx, col_idx), data_style_snapshots[col_idx])
         if is_table:
             ws_out.cell(curr_idx, 1).number_format = "dd.mm.yyyy"
-            from copy import copy
             ws_out.cell(curr_idx, 1).alignment = copy(_DATE_ALIGNMENT)
-
         if style_layout["legacy_template"]:
-            _normalize_legacy_data_row(
-                ws_out, curr_idx, style_layout["detail_amount_formats"], is_table
-            )
+            _normalize_legacy_data_row(ws_out, curr_idx, style_layout["detail_amount_formats"], is_table)
         if _is_problem_row(row):
             _apply_warning_row_highlighting(ws_out, curr_idx, is_table)
         _apply_amount_highlighting(ws_out, curr_idx, row["income"], row["expense"], is_table)
         cell = ws_out.cell(curr_idx, hyperlink_source_col)
         if isinstance(cell, Cell):
             apply_cell_hyperlink(
-                cell,
-                row.get("source_path"),
-                row.get("source_sheet"),
-                row.get("source_row"),
+                cell, row.get("source_path"), row.get("source_sheet"), row.get("source_row")
             )
 
     _apply_column_widths(ws_out, column_widths)
-
-    total_row_idx = ws_out.max_row + 1
-    ws_out.cell(total_row_idx, 1, "ИТОГО:")
-
-    income_letter = get_column_letter(income_col)
-    expense_letter = get_column_letter(expense_col)
-
-    if total_row_idx > 2:
-        ws_out.cell(
-            total_row_idx, income_col, f"=SUM({income_letter}2:{income_letter}{total_row_idx - 1})"
-        )
-        ws_out.cell(
-            total_row_idx,
-            expense_col,
-            f"=SUM({expense_letter}2:{expense_letter}{total_row_idx - 1})",
-        )
-    else:
-        ws_out.cell(total_row_idx, income_col, Decimal("0"))
-        ws_out.cell(total_row_idx, expense_col, Decimal("0"))
-
-    template_total_row_idx = _find_total_row(template_ws)
-    if template_total_row_idx:
-        for col_idx in range(1, len(headers) + 1):
-            _copy_style(
-                template_ws.cell(
-                    template_total_row_idx,
-                    style_layout["total_cols"][col_idx],
-                ),
-                ws_out.cell(total_row_idx, col_idx),
-            )
-    _ensure_total_row_style(
-        ws_out,
-        total_row_idx,
-        style_layout["total_amount_formats"],
-        force_normalize=style_layout["legacy_template"],
-        is_table=is_table,
-    )
-    ws_out.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, total_row_idx - 1)}"
+    _write_rsch_total_row(ws_out, template_ws, headers, style_layout, is_table)
 
 
 def _prepare_rsch_template(
@@ -368,7 +358,7 @@ def build_rsch_report(
             try:
                 wb_out.close()
             except Exception:
-                pass
+                logger.debug("Failed to close RSCH output workbook", exc_info=True)
 
         logger.info(
             "RSC report generated: %s (rows=%s, sources=%s)",
@@ -381,4 +371,4 @@ def build_rsch_report(
         try:
             wb_template.close()
         except Exception:
-            pass
+            logger.debug("Failed to close RSCH template workbook", exc_info=True)

@@ -65,6 +65,21 @@ def _is_current_entry(v: Any) -> bool:
     return isinstance(v, dict) and "path" in v
 
 
+def _parse_employee_item(item: Any) -> tuple[Optional[EmployeeFile], Optional[EmployeeIssue]]:
+    if _is_legacy_entry(item):
+        return EmployeeFile(path=str(item)), None
+    if _is_current_entry(item):
+        try:
+            return EmployeeFile(**item), None
+        except Exception as e:
+            return None, EmployeeIssue(
+                kind="bad_entry", name="", detail=f"could not parse entry {item!r}: {e}"
+            )
+    return None, EmployeeIssue(
+        kind="bad_entry", name="", detail=f"unrecognised entry type {type(item).__name__}: {item!r}"
+    )
+
+
 def normalise_employee_entries(raw: Any) -> tuple[list[EmployeeFile], list[EmployeeIssue]]:
     """Normalise a single employee's value (str | list) into typed entries.
 
@@ -73,52 +88,47 @@ def normalise_employee_entries(raw: Any) -> tuple[list[EmployeeFile], list[Emplo
     """
     issues: list[EmployeeIssue] = []
 
-    # Tolerate the case where an employee's value is a single string or
-    # dict instead of a list.
-    if isinstance(raw, str):
-        raw = [raw]
-    elif isinstance(raw, dict):
+    if isinstance(raw, (str, dict)):
         raw = [raw]
     elif raw is None:
         return [], []
     elif not isinstance(raw, list):
-        issues.append(EmployeeIssue(
-            kind="wrong_type",
-            name="",
-            detail=f"expected list, got {type(raw).__name__}",
-        ))
-        return [], issues
+        return [], [
+            EmployeeIssue(kind="wrong_type", name="", detail=f"expected list, got {type(raw).__name__}")
+        ]
 
-    # Detect mixed format (some str, some dict) — we'll upgrade, but flag it.
     types = {type(x).__name__ for x in raw}
     if len(types) > 1:
-        issues.append(EmployeeIssue(
-            kind="mixed_format",
-            name="",
-            detail=f"list mixes {sorted(types)}; normalising to dict form",
-        ))
+        issues.append(
+            EmployeeIssue(
+                kind="mixed_format",
+                name="",
+                detail=f"list mixes {sorted(types)}; normalising to dict form",
+            )
+        )
 
     entries: list[EmployeeFile] = []
     for item in raw:
-        if _is_legacy_entry(item):
-            # Upgrade legacy string → dict with path only.
-            entries.append(EmployeeFile(path=str(item)))
-        elif _is_current_entry(item):
-            try:
-                entries.append(EmployeeFile(**item))
-            except Exception as e:
-                issues.append(EmployeeIssue(
-                    kind="bad_entry",
-                    name="",
-                    detail=f"could not parse entry {item!r}: {e}",
-                ))
-        else:
-            issues.append(EmployeeIssue(
-                kind="bad_entry",
-                name="",
-                detail=f"unrecognised entry type {type(item).__name__}: {item!r}",
-            ))
+        entry, issue = _parse_employee_item(item)
+        if entry is not None:
+            entries.append(entry)
+        if issue is not None:
+            issues.append(issue)
     return entries, issues
+
+
+def _collect_missing_path_issues(out: dict[str, list[EmployeeFile]], base_dir: Path) -> list[EmployeeIssue]:
+    issues: list[EmployeeIssue] = []
+    for name, entries in out.items():
+        for entry in entries:
+            if not entry.path:
+                issues.append(EmployeeIssue(kind="missing_path", name=name, detail="entry has empty path"))
+                continue
+            if not any(p.exists() for p in (Path(entry.path), base_dir / entry.path)):
+                issues.append(
+                    EmployeeIssue(kind="missing_path", name=name, detail=f"path does not resolve: {entry.path}")
+                )
+    return issues
 
 
 def validate_employees_dict(
@@ -126,25 +136,13 @@ def validate_employees_dict(
     check_paths: bool = False,
     base_dir: Optional[Path] = None,
 ) -> tuple[dict[str, list[EmployeeFile]], list[EmployeeIssue]]:
-    """Validate an employees dict and return typed form + issues.
-
-    Parameters
-    ----------
-    data
-        Raw dict as loaded from YAML.
-    check_paths
-        If True, walk every entry's ``path`` and flag unreachable ones
-        as ``missing_path`` issues. Disabled by default to keep the
-        pure-parse phase fast and offline-friendly.
-    base_dir
-        Directory to resolve relative paths against. Required when
-        ``check_paths=True``.
-    """
+    """Validate an employees dict and return typed form + issues."""
     if not isinstance(data, dict):
-        return {}, [EmployeeIssue(
-            kind="wrong_type", name="",
-            detail=f"expected dict at top level, got {type(data).__name__}",
-        )]
+        return {}, [
+            EmployeeIssue(
+                kind="wrong_type", name="", detail=f"expected dict at top level, got {type(data).__name__}"
+            )
+        ]
 
     seen_names: dict[str, int] = {}
     out: dict[str, list[EmployeeFile]] = {}
@@ -153,47 +151,34 @@ def validate_employees_dict(
     for name, raw_entries in data.items():
         name_str = str(name).strip()
         if not name_str:
-            issues.append(EmployeeIssue(
-                kind="empty_name", name="<empty>",
-                detail="employee with empty or whitespace-only name",
-            ))
+            issues.append(
+                EmployeeIssue(
+                    kind="empty_name",
+                    name="<empty>",
+                    detail="employee with empty or whitespace-only name",
+                )
+            )
             continue
 
         seen_names[name_str] = seen_names.get(name_str, 0) + 1
-
         entries, entry_issues = normalise_employee_entries(raw_entries)
-        # Attach the name to per-entry issues for actionable messages.
         for issue in entry_issues:
             issue.name = name_str
         issues.extend(entry_issues)
         out[name_str] = entries
 
-    # Duplicate-name pass (after we've seen everything).
     for name, count in seen_names.items():
         if count > 1:
-            issues.append(EmployeeIssue(
-                kind="duplicate_name", name=name,
-                detail=f"name appears {count} times; only the last wins on reload",
-            ))
+            issues.append(
+                EmployeeIssue(
+                    kind="duplicate_name",
+                    name=name,
+                    detail=f"name appears {count} times; only the last wins on reload",
+                )
+            )
 
-    # Optional path-existence pass.
     if check_paths:
-        if base_dir is None:
-            base_dir = Path.cwd()
-        for name, entries in out.items():
-            for entry in entries:
-                if not entry.path:
-                    issues.append(EmployeeIssue(
-                        kind="missing_path", name=name,
-                        detail="entry has empty path",
-                    ))
-                    continue
-                candidates = [Path(entry.path), base_dir / entry.path]
-                if not any(p.exists() for p in candidates):
-                    issues.append(EmployeeIssue(
-                        kind="missing_path", name=name,
-                        detail=f"path does not resolve: {entry.path}",
-                    ))
+        issues.extend(_collect_missing_path_issues(out, base_dir or Path.cwd()))
 
     return out, issues
 
