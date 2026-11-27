@@ -7,13 +7,203 @@ Allows e-commerce (Wildberries / Ozon vs 1C), bank vs invoices, inventory vs led
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, Callable, Optional, cast
 
 import flet as ft
 
+from core.services.pipelines import TableSourceSpec
 from ui.bridge import BackendBridge
+from ui.components.picker_helpers import get_or_create_file_pickers
 from ui.state import AppState
-from ui.theme import AppTheme, card_container, stat_card, status_badge, hotkey_badge
+from ui.theme import AppTheme, card_container, hotkey_badge, stat_card, status_badge
+
+
+def _populate_dropdowns(
+    headers: list[str],
+    col_name_dd: ft.Dropdown,
+    col_amt_dd: ft.Dropdown,
+    col_id_dd: ft.Dropdown,
+    col_date_dd: ft.Dropdown,
+    auto_map: dict[str, Optional[str]],
+) -> None:
+    opts = [ft.dropdown.Option("", text="— Не выбрано —")] + [
+        ft.dropdown.Option(h, text=h) for h in headers
+    ]
+    col_name_dd.options = opts
+    col_amt_dd.options = [ft.dropdown.Option(h, text=h) for h in headers]
+    col_id_dd.options = opts
+    col_date_dd.options = opts
+
+    if auto_map.get("name_col") and auto_map["name_col"] in headers:
+        col_name_dd.value = auto_map["name_col"]
+    if auto_map.get("amount_col") and auto_map["amount_col"] in headers:
+        col_amt_dd.value = auto_map["amount_col"]
+    elif headers:
+        col_amt_dd.value = headers[0]
+    if auto_map.get("id_col") and auto_map["id_col"] in headers:
+        col_id_dd.value = auto_map["id_col"]
+    if auto_map.get("date_col") and auto_map["date_col"] in headers:
+        col_date_dd.value = auto_map["date_col"]
+
+
+def _build_file_card(
+    title: str,
+    subtitle: str,
+    btn_text: str,
+    icon: Any,
+    on_pick: Callable[[], object],
+    path_text: ft.Text,
+    sheet_dd: ft.Dropdown,
+    col_name_dd: ft.Dropdown,
+    col_amt_dd: ft.Dropdown,
+    col_id_dd: ft.Dropdown,
+    col_date_dd: ft.Dropdown,
+) -> ft.Control:
+    return card_container(
+        content=ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        ft.OutlinedButton(
+                            content=btn_text,
+                            icon=ft.Icons.FOLDER_OPEN,
+                            on_click=lambda e: on_pick(),
+                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
+                        ),
+                        path_text,
+                        sheet_dd,
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=12,
+                ),
+                ft.Row(controls=[col_name_dd, col_amt_dd], spacing=10),
+                ft.Row(controls=[col_id_dd, col_date_dd], spacing=10),
+            ],
+            spacing=10,
+        ),
+        title=title,
+        subtitle=subtitle,
+        icon=icon,
+        expand=True,
+    )
+
+
+def _build_kpi_strip(last_res: Any) -> ft.Control:
+    total_a = last_res.total_rows_a if last_res else 0
+    total_b = last_res.total_rows_b if last_res else 0
+    matched_pct = f"{last_res.match_rate_percent}%" if last_res else "—"
+    discrepancies = last_res.total_discrepancies if last_res else 0
+
+    return ft.Row(
+        controls=[
+            stat_card(
+                "Строк в Файле А", total_a, "Исходная таблица", ft.Icons.TABLE_ROWS, width=190
+            ),
+            stat_card(
+                "Строк в Файле Б", total_b, "Контрольная таблица", ft.Icons.TABLE_VIEW, width=190
+            ),
+            stat_card(
+                "Сходимость (Match)",
+                matched_pct,
+                "Процент совпадения",
+                ft.Icons.DONUT_LARGE,
+                AppTheme.SUCCESS
+                if last_res and last_res.match_rate_percent >= 80
+                else AppTheme.PRIMARY,
+                width=190,
+            ),
+            stat_card(
+                "Расхождений",
+                discrepancies,
+                "Требуют внимания",
+                ft.Icons.WARNING_AMBER,
+                AppTheme.ERROR if discrepancies > 0 else ft.Colors.GREY_500,
+                width=190,
+            ),
+        ],
+        spacing=10,
+        wrap=True,
+    )
+
+
+def _build_results_preview_card(last_res: Any) -> ft.Control | None:
+    if not (last_res and last_res.matches):
+        return None
+    preview_rows: list[ft.DataRow] = []
+    for m in last_res.matches[:8]:
+        st_type = (
+            "success"
+            if m.status == "EXACT"
+            else ("warning" if m.status == "FUZZY_NAME" else "error")
+        )
+        badge = status_badge(m.status, st_type, dark_mode=False)
+        name_a = m.row_a.name_val if m.row_a else "—"
+        amt_a = f"{m.row_a.amount_val:+,.2f} ₽" if m.row_a else "—"
+        name_b = m.row_b.name_val if m.row_b else "—"
+        amt_b = f"{m.row_b.amount_val:+,.2f} ₽" if m.row_b else "—"
+        delta = f"{m.delta_amount:+,.2f} ₽"
+
+        preview_rows.append(
+            ft.DataRow(
+                cells=[
+                    ft.DataCell(badge),
+                    ft.DataCell(ft.Text(name_a, size=12)),
+                    ft.DataCell(
+                        ft.Text(
+                            amt_a,
+                            size=12,
+                            font_family="JetBrains Mono, Consolas, monospace",
+                            text_align=ft.TextAlign.RIGHT,
+                        )
+                    ),
+                    ft.DataCell(ft.Text(name_b, size=12)),
+                    ft.DataCell(
+                        ft.Text(
+                            amt_b,
+                            size=12,
+                            font_family="JetBrains Mono, Consolas, monospace",
+                            text_align=ft.TextAlign.RIGHT,
+                        )
+                    ),
+                    ft.DataCell(
+                        ft.Text(
+                            delta,
+                            size=12,
+                            weight=ft.FontWeight.BOLD,
+                            font_family="JetBrains Mono, Consolas, monospace",
+                            text_align=ft.TextAlign.RIGHT,
+                        )
+                    ),
+                ]
+            )
+        )
+
+    return card_container(
+        content=ft.Column(
+            controls=[
+                ft.DataTable(
+                    columns=[
+                        ft.DataColumn(label=cast(Any, ft.Text("Статус"))),
+                        ft.DataColumn(label=cast(Any, ft.Text("Файл А: Название"))),
+                        ft.DataColumn(label=cast(Any, ft.Text("Файл А: Сумма")), numeric=True),
+                        ft.DataColumn(label=cast(Any, ft.Text("Файл Б: Название"))),
+                        ft.DataColumn(label=cast(Any, ft.Text("Файл Б: Сумма")), numeric=True),
+                        ft.DataColumn(
+                            label=cast(Any, ft.Text("Дельта (Расхождение)")), numeric=True
+                        ),
+                    ],
+                    rows=preview_rows,
+                    heading_row_height=36,
+                    data_row_min_height=36,
+                    data_row_max_height=40,
+                ),
+            ],
+            spacing=10,
+        ),
+        title="4. Предпросмотр результатов сверки",
+        subtitle=f"Показаны первые {len(preview_rows)} записей. Полный отчет сохранен в папку output/",
+        icon=ft.Icons.ANALYTICS,
+    )
 
 
 def build_universal_mapper_view(
@@ -22,13 +212,8 @@ def build_universal_mapper_view(
     bridge: BackendBridge,
 ) -> ft.Control:
     """Build the Universal Table Mapper & Reconciliation View."""
-
-    # File Pickers (Reuse from page services)
-    from ui.components.picker_helpers import get_or_create_file_pickers
-
     picker_a, picker_b = get_or_create_file_pickers(page, count=2)
 
-    # Local State references
     file_a_path = [state.universal_file_a]
     file_b_path = [state.universal_file_b]
     sheets_a = ["Лист 1"]
@@ -36,7 +221,6 @@ def build_universal_mapper_view(
     headers_a: list[str] = list(state.universal_cols_a)
     headers_b: list[str] = list(state.universal_cols_b)
 
-    # ── Controls: File A ───────────────────────────────────────────────────
     path_a_text = ft.Text(
         file_a_path[0].name if file_a_path[0] else "Файл А не выбран",
         size=12,
@@ -56,7 +240,6 @@ def build_universal_mapper_view(
     col_id_a_dd = ft.Dropdown(label="Колонка: Номер / ID (Опция)", dense=True, expand=True)
     col_date_a_dd = ft.Dropdown(label="Колонка: Дата (Опция)", dense=True, expand=True)
 
-    # ── Controls: File B ───────────────────────────────────────────────────
     path_b_text = ft.Text(
         file_b_path[0].name if file_b_path[0] else "Файл Б не выбран",
         size=12,
@@ -83,33 +266,6 @@ def build_universal_mapper_view(
         width=180,
         prefix_icon=ft.Icons.TUNE,
     )
-
-    def _populate_dropdowns(
-        headers: list[str],
-        col_name_dd: ft.Dropdown,
-        col_amt_dd: ft.Dropdown,
-        col_id_dd: ft.Dropdown,
-        col_date_dd: ft.Dropdown,
-        auto_map: dict[str, Optional[str]],
-    ) -> None:
-        opts = [ft.dropdown.Option("", text="— Не выбрано —")] + [
-            ft.dropdown.Option(h, text=h) for h in headers
-        ]
-        col_name_dd.options = opts
-        col_amt_dd.options = [ft.dropdown.Option(h, text=h) for h in headers]
-        col_id_dd.options = opts
-        col_date_dd.options = opts
-
-        if auto_map.get("name_col") and auto_map["name_col"] in headers:
-            col_name_dd.value = auto_map["name_col"]
-        if auto_map.get("amount_col") and auto_map["amount_col"] in headers:
-            col_amt_dd.value = auto_map["amount_col"]
-        elif headers:
-            col_amt_dd.value = headers[0]
-        if auto_map.get("id_col") and auto_map["id_col"] in headers:
-            col_id_dd.value = auto_map["id_col"]
-        if auto_map.get("date_col") and auto_map["date_col"] in headers:
-            col_date_dd.value = auto_map["date_col"]
 
     async def _pick_table_file_async(is_file_a: bool) -> None:
         slot_label = "А" if is_file_a else "Б"
@@ -157,17 +313,8 @@ def build_universal_mapper_view(
         except Exception as ex:
             state.show_toast(f"Ошибка чтения Файла {slot_label}: {ex}", "error")
 
-    def _on_pick_a() -> None:
-        if hasattr(page, "run_task"):
-            page.run_task(_pick_table_file_async, True)
-
-    def _on_pick_b() -> None:
-        if hasattr(page, "run_task"):
-            page.run_task(_pick_table_file_async, False)
-
     def _apply_preset(preset_name: str) -> None:
         state.show_toast(f"Применен пресет: {preset_name}", "info")
-        # Trigger intelligent auto-detection on both files if loaded
         if file_a_path[0]:
             _, hdrs_a, auto_a = bridge.inspect_universal_file(file_a_path[0], sheet_a_dd.value)
             _populate_dropdowns(
@@ -196,8 +343,6 @@ def build_universal_mapper_view(
 
         tol_val = str(tolerance_input.value or "0.00").strip()
 
-        from core.services.pipelines import TableSourceSpec
-
         source_a = TableSourceSpec(
             file_path=file_a_path[0],
             sheet_name=sheet_a_dd.value,
@@ -221,105 +366,40 @@ def build_universal_mapper_view(
             tolerance=tol_val,
         )
 
-    # ── Cards Construction ─────────────────────────────────────────────────
+    kpi_strip = _build_kpi_strip(state.universal_last_result)
 
-    # Top KPI Strip
-    last_res = state.universal_last_result
-    total_a = last_res.total_rows_a if last_res else 0
-    total_b = last_res.total_rows_b if last_res else 0
-    matched_pct = f"{last_res.match_rate_percent}%" if last_res else "—"
-    discrepancies = last_res.total_discrepancies if last_res else 0
-
-    kpi_strip = ft.Row(
-        controls=[
-            stat_card(
-                "Строк в Файле А", total_a, "Исходная таблица", ft.Icons.TABLE_ROWS, width=190
-            ),
-            stat_card(
-                "Строк в Файле Б", total_b, "Контрольная таблица", ft.Icons.TABLE_VIEW, width=190
-            ),
-            stat_card(
-                "Сходимость (Match)",
-                matched_pct,
-                "Процент совпадения",
-                ft.Icons.DONUT_LARGE,
-                AppTheme.SUCCESS
-                if last_res and last_res.match_rate_percent >= 80
-                else AppTheme.PRIMARY,
-                width=190,
-            ),
-            stat_card(
-                "Расхождений",
-                discrepancies,
-                "Требуют внимания",
-                ft.Icons.WARNING_AMBER,
-                AppTheme.ERROR if discrepancies > 0 else ft.Colors.GREY_500,
-                width=190,
-            ),
-        ],
-        spacing=10,
-        wrap=True,
-    )
-
-    # Card 1: File A Setup
-    card_a = card_container(
-        content=ft.Column(
-            controls=[
-                ft.Row(
-                    controls=[
-                        ft.OutlinedButton(
-                            content="Выбрать Файл А",
-                            icon=ft.Icons.FOLDER_OPEN,
-                            on_click=_on_pick_a,
-                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        ),
-                        path_a_text,
-                        sheet_a_dd,
-                    ],
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=12,
-                ),
-                ft.Row(controls=[col_name_a_dd, col_amt_a_dd], spacing=10),
-                ft.Row(controls=[col_id_a_dd, col_date_a_dd], spacing=10),
-            ],
-            spacing=10,
-        ),
+    card_a = _build_file_card(
         title="1. Исходная таблица (Файл А)",
         subtitle="Загрузите реестр продаж, 1С, Wildberries, склад или банк",
+        btn_text="Выбрать Файл А",
         icon=ft.Icons.FILE_PRESENT,
-        expand=True,
+        on_pick=lambda: page.run_task(_pick_table_file_async, True)
+        if hasattr(page, "run_task")
+        else None,
+        path_text=path_a_text,
+        sheet_dd=sheet_a_dd,
+        col_name_dd=col_name_a_dd,
+        col_amt_dd=col_amt_a_dd,
+        col_id_dd=col_id_a_dd,
+        col_date_dd=col_date_a_dd,
     )
 
-    # Card 2: File B Setup
-    card_b = card_container(
-        content=ft.Column(
-            controls=[
-                ft.Row(
-                    controls=[
-                        ft.OutlinedButton(
-                            content="Выбрать Файл Б",
-                            icon=ft.Icons.FOLDER_OPEN,
-                            on_click=_on_pick_b,
-                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        ),
-                        path_b_text,
-                        sheet_b_dd,
-                    ],
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=12,
-                ),
-                ft.Row(controls=[col_name_b_dd, col_amt_b_dd], spacing=10),
-                ft.Row(controls=[col_id_b_dd, col_date_b_dd], spacing=10),
-            ],
-            spacing=10,
-        ),
+    card_b = _build_file_card(
         title="2. Контрольная таблица (Файл Б)",
         subtitle="Загрузите выписку банка, платежи Ozon, акт сверки или накладные",
+        btn_text="Выбрать Файл Б",
         icon=ft.Icons.FACT_CHECK,
-        expand=True,
+        on_pick=lambda: page.run_task(_pick_table_file_async, False)
+        if hasattr(page, "run_task")
+        else None,
+        path_text=path_b_text,
+        sheet_dd=sheet_b_dd,
+        col_name_dd=col_name_b_dd,
+        col_amt_dd=col_amt_b_dd,
+        col_id_dd=col_id_b_dd,
+        col_date_dd=col_date_b_dd,
     )
 
-    # Preset Chips Toolbar
     preset_toolbar = ft.Row(
         controls=[
             ft.Text(
@@ -346,7 +426,6 @@ def build_universal_mapper_view(
         wrap=True,
     )
 
-    # Actions Card
     run_btn = ft.Button(
         content=ft.Row(
             controls=[
@@ -363,7 +442,7 @@ def build_universal_mapper_view(
             padding=ft.Padding.symmetric(horizontal=20, vertical=12),
             shape=ft.RoundedRectangleBorder(radius=6),
         ),
-        on_click=_run_reconciliation,
+        on_click=lambda e: _run_reconciliation(),
         disabled=state.is_busy,
     )
 
@@ -373,10 +452,7 @@ def build_universal_mapper_view(
                 preset_toolbar,
                 ft.Divider(height=1, color=ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE)),
                 ft.Row(
-                    controls=[
-                        tolerance_input,
-                        run_btn,
-                    ],
+                    controls=[tolerance_input, run_btn],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
@@ -388,86 +464,6 @@ def build_universal_mapper_view(
         icon=ft.Icons.SETTINGS_APPLICATIONS,
     )
 
-    # Results Preview Card (if available)
-    results_card = None
-    if last_res and last_res.matches:
-        preview_rows: list[ft.DataRow] = []
-        for m in last_res.matches[:8]:
-            st_type = (
-                "success"
-                if m.status == "EXACT"
-                else ("warning" if m.status == "FUZZY_NAME" else "error")
-            )
-            badge = status_badge(m.status, st_type, dark_mode=False)
-
-            name_a = m.row_a.name_val if m.row_a else "—"
-            amt_a = f"{m.row_a.amount_val:+,.2f} ₽" if m.row_a else "—"
-            name_b = m.row_b.name_val if m.row_b else "—"
-            amt_b = f"{m.row_b.amount_val:+,.2f} ₽" if m.row_b else "—"
-            delta = f"{m.delta_amount:+,.2f} ₽"
-
-            preview_rows.append(
-                ft.DataRow(
-                    cells=[
-                        ft.DataCell(badge),
-                        ft.DataCell(ft.Text(name_a, size=12)),
-                        ft.DataCell(
-                            ft.Text(
-                                amt_a,
-                                size=12,
-                                font_family="JetBrains Mono, Consolas, monospace",
-                                text_align=ft.TextAlign.RIGHT,
-                            )
-                        ),
-                        ft.DataCell(ft.Text(name_b, size=12)),
-                        ft.DataCell(
-                            ft.Text(
-                                amt_b,
-                                size=12,
-                                font_family="JetBrains Mono, Consolas, monospace",
-                                text_align=ft.TextAlign.RIGHT,
-                            )
-                        ),
-                        ft.DataCell(
-                            ft.Text(
-                                delta,
-                                size=12,
-                                weight=ft.FontWeight.BOLD,
-                                font_family="JetBrains Mono, Consolas, monospace",
-                                text_align=ft.TextAlign.RIGHT,
-                            )
-                        ),
-                    ]
-                )
-            )
-
-        results_card = card_container(
-            content=ft.Column(
-                controls=[
-                    ft.DataTable(
-                        columns=[
-                            ft.DataColumn(label=cast(Any, ft.Text("Статус"))),
-                            ft.DataColumn(label=cast(Any, ft.Text("Файл А: Название"))),
-                            ft.DataColumn(label=cast(Any, ft.Text("Файл А: Сумма")), numeric=True),
-                            ft.DataColumn(label=cast(Any, ft.Text("Файл Б: Название"))),
-                            ft.DataColumn(label=cast(Any, ft.Text("Файл Б: Сумма")), numeric=True),
-                            ft.DataColumn(
-                                label=cast(Any, ft.Text("Дельта (Расхождение)")), numeric=True
-                            ),
-                        ],
-                        rows=preview_rows,
-                        heading_row_height=36,
-                        data_row_min_height=36,
-                        data_row_max_height=40,
-                    ),
-                ],
-                spacing=10,
-            ),
-            title="4. Предпросмотр результатов сверки",
-            subtitle=f"Показаны первые {len(preview_rows)} записей. Полный отчет сохранен в папку output/",
-            icon=ft.Icons.ANALYTICS,
-        )
-
     layout_controls: list[ft.Control] = [
         kpi_strip,
         ft.Row(
@@ -475,6 +471,7 @@ def build_universal_mapper_view(
         ),
         actions_card,
     ]
+    results_card = _build_results_preview_card(state.universal_last_result)
     if results_card:
         layout_controls.append(results_card)
 

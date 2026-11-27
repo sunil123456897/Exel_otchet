@@ -25,121 +25,10 @@ logger = logging.getLogger(__name__)
 CONSOLIDATION_WORKER_DEADLINE_SECONDS = 300.0
 
 
-def _parse_date_candidates(
-    raw_date: Any,
-    candidate_years: Optional[List[int]] = None,
-) -> List[datetime]:
-    if raw_date is None:
-        return []
-
-    date_text = str(raw_date).strip()
-    if not date_text or date_text == "01.01.1900":
-        return []
-
-    for fmt in ("%d.%m.%Y", "%d.%m.%y"):
-        try:
-            return [datetime.strptime(date_text, fmt)]
-        except ValueError:
-            continue
-
-    try:
-        day_month = datetime.strptime(date_text, "%d.%m")
-    except ValueError:
-        return []
-
-    years = candidate_years or [datetime.now().year]
-    parsed: List[datetime] = []
-    seen = set()
-    for year in years:
-        if year in seen:
-            continue
-        seen.add(year)
-        try:
-            parsed.append(day_month.replace(year=year))
-        except ValueError:
-            continue
-    return parsed
-
-
-def _has_explicit_year(raw_date: Any) -> bool:
-    if raw_date is None:
-        return False
-
-    date_text = str(raw_date).strip()
-    if not date_text:
-        return False
-
-    for fmt in ("%d.%m.%Y", "%d.%m.%y"):
-        try:
-            datetime.strptime(date_text, fmt)
-            return True
-        except ValueError:
-            continue
-    return False
-
-
-def date_matches_target(raw_date: Any, target_date: datetime) -> bool:
-    if raw_date is None:
-        return False
-
-    date_text = str(raw_date).strip()
-    if not date_text or date_text == "01.01.1900":
-        return False
-
-    if date_text == target_date.strftime("%d.%m.%Y"):
-        return True
-
-    if not _has_explicit_year(date_text):
-        return False
-
-    parsed = _parse_date_candidates(date_text, [target_date.year])
-    return any(dt.date() == target_date.date() for dt in parsed)
-
-
-def _resolve_row_date_for_filters(
-    raw_date: Any,
-    target_date: Optional[datetime],
-    start_date: Optional[datetime],
-    end_date: Optional[datetime],
-    today: datetime,
-    fallback_year: Optional[int] = None,
-) -> tuple[Optional[datetime], Optional[str]]:
-    date_text = str(raw_date).strip() if raw_date is not None else ""
-    if not date_text or date_text == "01.01.1900":
-        return None, "invalid_date"
-
-    if not _has_explicit_year(date_text) and not fallback_year:
-        return None, "missing_year"
-
-    if target_date is not None:
-        years = [target_date.year]
-    elif start_date is not None and end_date is not None:
-        years = list(range(start_date.year, end_date.year + 1))
-    else:
-        if fallback_year and 1900 <= fallback_year <= 2100:
-            years = [fallback_year]
-        else:
-            years = [today.year]
-
-    candidates = _parse_date_candidates(raw_date, years)
-    if not candidates:
-        return None, "invalid_date"
-
-    if target_date is not None:
-        matched = [dt for dt in candidates if dt.date() == target_date.date()]
-    elif start_date is not None and end_date is not None:
-        matched = [dt for dt in candidates if start_date.date() <= dt.date() <= end_date.date()]
-    else:
-        matched = candidates
-
-    if not matched:
-        return None, "out_of_scope"
-
-    non_future = [dt for dt in matched if dt.date() <= today.date()]
-    if not non_future:
-        return None, "future_date"
-
-    return min(non_future), None
+from core.app.date_matcher import (
+    date_matches_target as date_matches_target,
+    resolve_row_date_for_filters as _resolve_row_date_for_filters,
+)
 
 
 def check_master_lock(config_controller: Any) -> bool:
@@ -232,86 +121,16 @@ def process_file_task(
             )
             # Save to cache (async, non-blocking)
             persistence.save_row_cache(path_str, file_mtime, file_size, date_key, rows)
-        valid_rows = []
-        template_errors = []
-        target_date = datetime.strptime(target_date_str, "%d.%m.%Y") if target_date_str else None
-        start_date = datetime.strptime(start_date_str, "%d.%m.%Y") if start_date_str else None
-        end_date = datetime.strptime(end_date_str, "%d.%m.%Y") if end_date_str else None
-        today = today or datetime.now()  # Use shared timestamp from caller for consistency
-
-        for row in rows:
-            row_date = row.get("date")
-            if not row_date:
-                template_errors.append(
-                    {
-                        "file_path": path_str,
-                        "sheet_name": row.get("_sheet_name"),
-                        "row_index": row.get("_row_index"),
-                        "error_type": "missing_date",
-                        "details": "missing date skipped",
-                        "raw_data": row,
-                    }
-                )
-                continue
-            row_year_hint = row.get("_sheet_year_hint")
-            resolved_date, skip_reason = _resolve_row_date_for_filters(
-                row_date,
-                target_date,
-                start_date,
-                end_date,
-                today,
-                fallback_year=row_year_hint,
-            )
-
-            if skip_reason in {"invalid_date", "future_date", "missing_year"}:
-                details = (
-                    f"future date skipped: {row_date}"
-                    if skip_reason == "future_date"
-                    else (
-                        f"missing year in sheet date skipped: {row_date}"
-                        if skip_reason == "missing_year"
-                        else f"invalid date skipped: {row_date}"
-                    )
-                )
-                template_errors.append(
-                    {
-                        "file_path": path_str,
-                        "sheet_name": row.get("_sheet_name"),
-                        "row_index": row.get("_row_index"),
-                        "error_type": skip_reason,
-                        "details": details,
-                        "raw_data": row,
-                    }
-                )
-                continue
-
-            if skip_reason == "out_of_scope" or resolved_date is None:
-                continue
-
-            row["date"] = resolved_date.strftime("%d.%m.%Y")
-            if validator.validate_row(row):
-                row["employee_name"] = emp_name
-                valid_rows.append(row)
-
-        has_template_warnings = False
-        for row in valid_rows:
-            warning_kind = row.get("_template_warning_kind")
-            if row.get("is_template_warning") or warning_kind:
-                if row.get("is_template_warning"):
-                    has_template_warnings = True
-                template_errors.append(
-                    {
-                        "file_path": path_str,
-                        "sheet_name": row.get("_sheet_name"),
-                        "row_index": row.get("_row_index"),
-                        "error_type": warning_kind or "template_warning",
-                        "details": row.get(
-                            "_template_warning_reason",
-                            row.get("_source_info", "Template warning"),
-                        ),
-                        "raw_data": row,
-                    },
-                )
+        valid_rows, template_errors, has_template_warnings = _filter_and_validate_file_rows(
+            rows=rows,
+            target_date_str=target_date_str,
+            start_date_str=start_date_str,
+            end_date_str=end_date_str,
+            path_str=path_str,
+            emp_name=emp_name,
+            validator=validator,
+            today=today,
+        )
 
         if template_errors:
             persistence.save_template_errors_batch(session_id, template_errors)
@@ -334,6 +153,174 @@ def process_file_task(
         raise
 
 
+def _filter_and_validate_file_rows(
+    rows: List[Dict[str, Any]],
+    target_date_str: Optional[str],
+    start_date_str: Optional[str],
+    end_date_str: Optional[str],
+    path_str: str,
+    emp_name: str,
+    validator: Any,
+    today: Optional[datetime],
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+    valid_rows: List[Dict[str, Any]] = []
+    template_errors: List[Dict[str, Any]] = []
+    target_date = datetime.strptime(target_date_str, "%d.%m.%Y") if target_date_str else None
+    start_date = datetime.strptime(start_date_str, "%d.%m.%Y") if start_date_str else None
+    end_date = datetime.strptime(end_date_str, "%d.%m.%Y") if end_date_str else None
+    today = today or datetime.now()
+
+    for row in rows:
+        row_date = row.get("date")
+        if not row_date:
+            template_errors.append(
+                {
+                    "file_path": path_str,
+                    "sheet_name": row.get("_sheet_name"),
+                    "row_index": row.get("_row_index"),
+                    "error_type": "missing_date",
+                    "details": "missing date skipped",
+                    "raw_data": row,
+                }
+            )
+            continue
+        row_year_hint = row.get("_sheet_year_hint")
+        resolved_date, skip_reason = _resolve_row_date_for_filters(
+            row_date,
+            target_date,
+            start_date,
+            end_date,
+            today,
+            fallback_year=row_year_hint,
+        )
+
+        if skip_reason in {"invalid_date", "future_date", "missing_year"}:
+            details = (
+                f"future date skipped: {row_date}"
+                if skip_reason == "future_date"
+                else (
+                    f"missing year in sheet date skipped: {row_date}"
+                    if skip_reason == "missing_year"
+                    else f"invalid date skipped: {row_date}"
+                )
+            )
+            template_errors.append(
+                {
+                    "file_path": path_str,
+                    "sheet_name": row.get("_sheet_name"),
+                    "row_index": row.get("_row_index"),
+                    "error_type": skip_reason,
+                    "details": details,
+                    "raw_data": row,
+                }
+            )
+            continue
+
+        if skip_reason == "out_of_scope" or resolved_date is None:
+            continue
+
+        row["date"] = resolved_date.strftime("%d.%m.%Y")
+        if validator.validate_row(row):
+            row["employee_name"] = emp_name
+            valid_rows.append(row)
+
+    has_template_warnings = False
+    for row in valid_rows:
+        warning_kind = row.get("_template_warning_kind")
+        if row.get("is_template_warning") or warning_kind:
+            if row.get("is_template_warning"):
+                has_template_warnings = True
+            template_errors.append(
+                {
+                    "file_path": path_str,
+                    "sheet_name": row.get("_sheet_name"),
+                    "row_index": row.get("_row_index"),
+                    "error_type": warning_kind or "template_warning",
+                    "details": row.get(
+                        "_template_warning_reason",
+                        row.get("_source_info", "Template warning"),
+                    ),
+                    "raw_data": row,
+                },
+            )
+
+    return valid_rows, template_errors, has_template_warnings
+
+
+def _drain_file_futures(
+    future_to_file: Dict[Any, Any],
+    total_files: int,
+    file_errors: List[Dict[str, str]],
+    on_progress: Callable[[float], None],
+    cancel_event: Optional[threading.Event],
+    on_current_file: Optional[Callable[[str, int, int], None]],
+) -> int:
+    total_rows_processed = 0
+    processed_files = 0
+    done: set[Any] = set()
+
+    try:
+        pending = iter(
+            concurrent.futures.as_completed(
+                future_to_file,
+                timeout=CONSOLIDATION_WORKER_DEADLINE_SECONDS,
+            )
+        )
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            try:
+                future = next(pending)
+            except StopIteration:
+                break
+            done.add(future)
+            try:
+                total_rows_processed += future.result()
+            except concurrent.futures.CancelledError:
+                continue
+            except Exception as e:
+                meta = future_to_file.get(future)
+                file_path = str(meta.get("path") or "") if isinstance(meta, dict) else str(meta)
+                file_errors.append({"path": str(file_path), "error": str(e)})
+                logging.error("Failed to process file %s: %s", safe_file_label(file_path), e)
+
+            processed_files += 1
+            on_progress((processed_files / total_files) * 50)
+            if on_current_file is not None:
+                meta = future_to_file.get(future)
+                file_label = (
+                    (meta.get("path") or meta.get("name") or "")
+                    if isinstance(meta, dict)
+                    else str(meta)
+                )
+                try:
+                    on_current_file(safe_file_label(file_label), processed_files, total_files)
+                except Exception:
+                    pass
+    except concurrent.futures.TimeoutError:
+        logging.error(
+            "Consolidation deadline (%ss) exceeded; %s file(s) left unprocessed",
+            CONSOLIDATION_WORKER_DEADLINE_SECONDS,
+            len(future_to_file) - len(done),
+        )
+        for future in set(future_to_file) - done:
+            meta = future_to_file.get(future)
+            file_path = str(meta.get("path") or "") if isinstance(meta, dict) else str(meta)
+            file_errors.append(
+                {
+                    "path": str(file_path),
+                    "error": "Не обработан: превышен таймаут ожидания сетевого файла",
+                }
+            )
+            future.cancel()
+
+    if cancel_event is not None and cancel_event.is_set():
+        for future in set(future_to_file) - done:
+            future.cancel()
+
+    return total_rows_processed
+
+
 def run_engine(
     persistence: Any,
     ingestion: Any,
@@ -352,21 +339,11 @@ def run_engine(
     if total_files == 0:
         return False
 
-    processed_files = 0
-    total_rows_processed = 0
     file_errors: List[Dict[str, str]] = []
-
     processed_file_ids: List[int] = []
     processed_file_ids_lock = threading.Lock()
-
-    # Compute current date once before spawning threads so that all
-    # workers use the same reference — avoids inconsistent "future date"
-    # rejections when the job straddles midnight.
     today = datetime.now()
 
-    # Воркеры daemon (см. DaemonThreadPoolExecutor): зависший на сетевом
-    # диске воркер не блокирует выход процесса. Сам цикл ожидания ниже
-    # ограничен дедлайном — «грузит грузит» не может длиться вечно.
     executor = DaemonThreadPoolExecutor(
         max_workers=resolve_max_workers(getattr(ingestion, "config", None))
     )
@@ -396,73 +373,15 @@ def run_engine(
             if cancel_event is not None and cancel_event.is_set():
                 break
 
-        done: set[Any] = set()
-        try:
-            pending = iter(
-                concurrent.futures.as_completed(
-                    future_to_file,
-                    timeout=CONSOLIDATION_WORKER_DEADLINE_SECONDS,
-                )
-            )
-            while True:
-                if cancel_event is not None and cancel_event.is_set():
-                    break
-                try:
-                    future = next(pending)
-                except StopIteration:
-                    break
-                done.add(future)
-                try:
-                    total_rows_processed += future.result()
-                except concurrent.futures.CancelledError:
-                    # Футура отменена (закрытие приложения / отмена операции).
-                    continue
-                except Exception as e:
-                    meta = future_to_file.get(future)
-                    file_path = str(meta.get("path") or "") if isinstance(meta, dict) else str(meta)
-                    file_errors.append({"path": str(file_path), "error": str(e)})
-                    logging.error("Failed to process file %s: %s", safe_file_label(file_path), e)
-
-                processed_files += 1
-                on_progress((processed_files / total_files) * 50)
-                # FIX-009: notify the UI of the current file being processed.
-                # Uses the future's associated meta to derive a short label.
-                if on_current_file is not None:
-                    meta = future_to_file.get(future)
-                    if isinstance(meta, dict):
-                        file_label = meta.get("path") or meta.get("name") or ""
-                    else:
-                        file_label = str(meta)
-                    try:
-                        on_current_file(safe_file_label(file_label), processed_files, total_files)
-                    except Exception:
-                        pass  # UI callback must never crash the worker
-        except concurrent.futures.TimeoutError:
-            # Часть файлов не успела обработаться (зависшая/мёртвая шара):
-            # фиксируем их как ошибки и не ждём больше — консолидация
-            # продолжается на том, что успело дочитаться.
-            logging.error(
-                "Consolidation deadline (%ss) exceeded; %s file(s) left unprocessed",
-                CONSOLIDATION_WORKER_DEADLINE_SECONDS,
-                len(future_to_file) - len(done),
-            )
-            for future in set(future_to_file) - done:
-                meta = future_to_file.get(future)
-                file_path = str(meta.get("path") or "") if isinstance(meta, dict) else str(meta)
-                file_errors.append(
-                    {
-                        "path": str(file_path),
-                        "error": ("Не обработан: превышен таймаут ожидания сетевого файла"),
-                    }
-                )
-                future.cancel()
-
-        if cancel_event is not None and cancel_event.is_set():
-            for future in set(future_to_file) - done:
-                future.cancel()
+        total_rows_processed = _drain_file_futures(
+            future_to_file=future_to_file,
+            total_files=total_files,
+            file_errors=file_errors,
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+            on_current_file=on_current_file,
+        )
     finally:
-        # wait=False: после дедлайна/отмены не ждём зависшие воркеры —
-        # они daemon и не заблокируют выход процесса.
         executor.shutdown(wait=False, cancel_futures=True)
 
     # Wait for pending DB writes to drain before returning so the

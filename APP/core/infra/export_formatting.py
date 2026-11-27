@@ -70,12 +70,8 @@ class ExcelStyles:
             top=Side(style="medium"),
             bottom=Side(style="medium"),
         )
-        self.align_center = Alignment(
-            horizontal="center", vertical="center", wrap_text=True
-        )
-        self.align_left = Alignment(
-            horizontal="left", vertical="center", wrap_text=True
-        )
+        self.align_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        self.align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
         self.align_right = Alignment(horizontal="right", vertical="center")
 
 
@@ -137,11 +133,7 @@ def _is_math_error(
 
     if has_money and abs(total) < 0.02:
         return True
-    if (
-        has_money
-        and abs(commission) < 0.02
-        and abs(total - (income - expense)) > 0.02
-    ):
+    if has_money and abs(commission) < 0.02 and abs(total - (income - expense)) > 0.02:
         return True
     return has_total_only
 
@@ -183,9 +175,7 @@ def _apply_non_numeric_warning_fill(
         cell.fill = st.fill_warning
 
 
-def _get_warning_target_column(
-    ws: Worksheet, warning_info: dict[str, Any] | None
-) -> int | None:
+def _get_warning_target_column(ws: Worksheet, warning_info: dict[str, Any] | None) -> int | None:
     if not warning_info:
         return None
 
@@ -322,7 +312,11 @@ def format_numeric_cell(
         if not is_critical and not is_math_err:
             cell.fill = st.fill_income
         cell.font = st.font_income
-    elif c_idx == cols["расход"] and isinstance(val, (int, float, Decimal)) and abs(float(val)) > 0.01:
+    elif (
+        c_idx == cols["расход"]
+        and isinstance(val, (int, float, Decimal))
+        and abs(float(val)) > 0.01
+    ):
         if not is_critical and not is_math_err:
             cell.fill = st.fill_expense
         cell.font = st.font_expense
@@ -347,9 +341,7 @@ def format_numeric_cell(
 
     h = str(ws.cell(1, c_idx).value or "").lower()
     if "%" in h and "посред" in h:
-        fmt = (
-            "General" if is_percent_err and isinstance(cell.value, str) else "#,##0.00"
-        )
+        fmt = "General" if is_percent_err and isinstance(cell.value, str) else "#,##0.00"
         if not is_percent_err:
             fmt = "0.##%" if "посредник 2" in h else "0.00%"
     elif "комиссия" in h:
@@ -389,10 +381,7 @@ def build_total_row(ws: Worksheet, num_indices: set[int], st: ExcelStyles) -> in
         if c not in num_indices:
             continue
         h = str(ws.cell(1, c).value or "").lower()
-        if (
-            any(kw in h for kw in ["приход", "расход", "итог", "посредник"])
-            and "%" not in h
-        ):
+        if any(kw in h for kw in ["приход", "расход", "итог", "посредник"]) and "%" not in h:
             let = get_column_letter(c)
             cell = ws.cell(total_row, c)
             if last_data_row < 2:
@@ -407,3 +396,42 @@ def build_total_row(ws: Worksheet, num_indices: set[int], st: ExcelStyles) -> in
             )
 
     return total_row
+
+
+def auto_adjust_columns(ws: Worksheet) -> None:
+    """Automatically adjust column dimensions according to content lengths and semantic rules."""
+    numeric_keywords = [
+        "приход",
+        "расход",
+        "комиссия",
+        "итог",
+        "посредник",
+        "транзит",
+        "сумма",
+    ]
+    wide_text_keywords = ["заказчик", "исполнитель", "источник", "комментар"]
+    compact_text_min_widths = {
+        "статус": 14,
+        "фильтры": 16,
+    }
+    for i in range(1, ws.max_column + 1):
+        max_len = 0
+        for row in ws.iter_rows(min_row=1, max_row=min(20, ws.max_row), values_only=True):
+            if row[i - 1]:
+                max_len = max(max_len, len(str(row[i - 1])))
+        if ws.max_row > 20:
+            tail_value = ws.cell(ws.max_row, i).value
+            if tail_value:
+                max_len = max(max_len, len(str(tail_value)))
+        let = get_column_letter(i)
+        header = str(ws.cell(1, i).value or "").lower()
+        if any(kw in header for kw in numeric_keywords):
+            ws.column_dimensions[let].width = max((max_len * 1.1) + 6, 18)
+        elif any(kw in header for kw in wide_text_keywords):
+            ws.column_dimensions[let].width = min(max(max_len + 4, 18), 60)
+        else:
+            min_width = max(
+                [width for key, width in compact_text_min_widths.items() if key in header],
+                default=10,
+            )
+            ws.column_dimensions[let].width = min(max(max_len + 4, min_width), 60)

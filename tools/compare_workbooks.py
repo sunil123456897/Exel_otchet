@@ -37,6 +37,7 @@ Exit codes:
 Output is plain text on stdout, JSON on request (``--json``). Either way,
 NO cell values are emitted — only coordinates, types and counts.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -57,9 +58,11 @@ from openpyxl.utils import get_column_letter
 
 # ── data model ──────────────────────────────────────────────────────────
 
+
 @dataclass
 class SheetDiff:
     """Per-sheet comparison result. Coordinates only — never values."""
+
     sheet: str
     missing_in_expected: bool = False
     missing_in_actual: bool = False
@@ -67,9 +70,13 @@ class SheetDiff:
     only_in_actual: list[str] = field(default_factory=list)
     dimension_expected: tuple[int, int] | None = None  # (rows, cols)
     dimension_actual: tuple[int, int] | None = None
-    value_diffs: list[tuple[str, str, str]] = field(default_factory=list)  # (coord, type_ex, type_ac)
+    value_diffs: list[tuple[str, str, str]] = field(
+        default_factory=list
+    )  # (coord, type_ex, type_ac)
     formula_diffs: list[str] = field(default_factory=list)  # coords where formula strings differ
-    type_diffs: list[tuple[str, str, str]] = field(default_factory=list)  # (coord, type_ex, type_ac)
+    type_diffs: list[tuple[str, str, str]] = field(
+        default_factory=list
+    )  # (coord, type_ex, type_ac)
     merged_diff: bool = False
     freeze_diff: bool = False
     auto_filter_diff: bool = False
@@ -79,11 +86,17 @@ class SheetDiff:
     @property
     def has_any_diff(self) -> bool:
         return bool(
-            self.missing_in_expected or self.missing_in_actual
-            or self.only_in_expected or self.only_in_actual
-            or self.value_diffs or self.formula_diffs
-            or self.type_diffs or self.merged_diff or self.freeze_diff
-            or self.auto_filter_diff or self.print_area_diff
+            self.missing_in_expected
+            or self.missing_in_actual
+            or self.only_in_expected
+            or self.only_in_actual
+            or self.value_diffs
+            or self.formula_diffs
+            or self.type_diffs
+            or self.merged_diff
+            or self.freeze_diff
+            or self.auto_filter_diff
+            or self.print_area_diff
             or self.style_diffs
         )
 
@@ -130,6 +143,7 @@ class WorkbookDiff:
 
 # ── helpers ─────────────────────────────────────────────────────────────
 
+
 def _load_workbook(path: Path, errors: list[str]) -> openpyxl.Workbook | None:
     """Load a workbook in data_only=False mode (keep formulas)."""
     try:
@@ -164,6 +178,7 @@ def _cell_value_type(v: Any) -> str:
     # Decimal imported by openpyxl on read is rare; treat as number too.
     try:
         from decimal import Decimal
+
         if isinstance(v, Decimal):
             return "number"
     except Exception:  # pragma: no cover
@@ -214,6 +229,77 @@ def _style_fingerprint(cell) -> dict[str, Any]:
 
 # ── core comparator ────────────────────────────────────────────────────
 
+
+def _compare_sheet_cells(
+    ws_ex: Any,
+    ws_ac: Any,
+    sd: SheetDiff,
+    max_row: int,
+    max_col: int,
+    compare_values: bool,
+    compare_types: bool,
+    compare_formulas: bool,
+    compare_styles: bool,
+) -> None:
+    for r in range(1, max_row + 1):
+        for c in range(1, max_col + 1):
+            coord = f"{get_column_letter(c)}{r}"
+            v_ex = ws_ex.cell(row=r, column=c).value
+            v_ac = ws_ac.cell(row=r, column=c).value
+            cell_ex = ws_ex.cell(row=r, column=c)
+            cell_ac = ws_ac.cell(row=r, column=c)
+
+            if compare_values and not _values_equal(v_ex, v_ac):
+                t_ex = _cell_value_type(v_ex)
+                t_ac = _cell_value_type(v_ac)
+                sd.value_diffs.append((coord, t_ex, t_ac))
+                if compare_types and t_ex != t_ac:
+                    sd.type_diffs.append((coord, t_ex, t_ac))
+
+            if compare_formulas:
+                f_ex = v_ex if isinstance(v_ex, str) and v_ex.startswith("=") else None
+                f_ac = v_ac if isinstance(v_ac, str) and v_ac.startswith("=") else None
+                if (f_ex is not None or f_ac is not None) and f_ex != f_ac:
+                    sd.formula_diffs.append(coord)
+
+            if compare_styles:
+                fp_ex = _style_fingerprint(cell_ex)
+                fp_ac = _style_fingerprint(cell_ac)
+                for key in fp_ex:
+                    if fp_ex.get(key) != fp_ac.get(key):
+                        sd.style_diffs.append((coord, key))
+
+
+def _compare_sheet_structures(
+    ws_ex: Any,
+    ws_ac: Any,
+    sd: SheetDiff,
+    compare_merged: bool,
+    compare_freeze: bool,
+    compare_filter: bool,
+    compare_print: bool,
+) -> None:
+    if compare_merged:
+        merged_ex = {str(m) for m in ws_ex.merged_cells.ranges}
+        merged_ac = {str(m) for m in ws_ac.merged_cells.ranges}
+        sd.merged_diff = merged_ex != merged_ac
+
+    if compare_freeze:
+        sd.freeze_diff = bool(ws_ex.freeze_panes) != bool(ws_ac.freeze_panes) or (
+            str(ws_ex.freeze_panes) != str(ws_ac.freeze_panes)
+        )
+
+    if compare_filter:
+        af_ex = ws_ex.auto_filter.ref if ws_ex.auto_filter else None
+        af_ac = ws_ac.auto_filter.ref if ws_ac.auto_filter else None
+        sd.auto_filter_diff = (af_ex or "") != (af_ac or "")
+
+    if compare_print:
+        pa_ex = ws_ex.print_area
+        pa_ac = ws_ac.print_area
+        sd.print_area_diff = (pa_ex or "") != (pa_ac or "")
+
+
 def compare(
     expected: Path,
     actual: Path,
@@ -237,14 +323,12 @@ def compare(
     ex_sheets = set(wb_ex.sheetnames)
     ac_sheets = set(wb_ac.sheetnames)
 
-    # 1) Sheet-set differences
     for name in sorted(ex_sheets | ac_sheets):
         if name not in ex_sheets:
             diff.sheets.append(SheetDiff(sheet=name, missing_in_expected=True))
         elif name not in ac_sheets:
             diff.sheets.append(SheetDiff(sheet=name, missing_in_actual=True))
 
-    # 2) Per-sheet content comparison
     for name in sorted(ex_sheets & ac_sheets):
         ws_ex = wb_ex[name]
         ws_ac = wb_ac[name]
@@ -255,73 +339,70 @@ def compare(
         max_row = max(sd.dimension_expected[0], sd.dimension_actual[0])
         max_col = max(sd.dimension_expected[1], sd.dimension_actual[1])
 
-        for r in range(1, max_row + 1):
-            for c in range(1, max_col + 1):
-                coord = f"{get_column_letter(c)}{r}"
-                v_ex = ws_ex.cell(row=r, column=c).value
-                v_ac = ws_ac.cell(row=r, column=c).value
-                cell_ex = ws_ex.cell(row=r, column=c)
-                cell_ac = ws_ac.cell(row=r, column=c)
-
-                # value comparison
-                if compare_values and not _values_equal(v_ex, v_ac):
-                    t_ex = _cell_value_type(v_ex)
-                    t_ac = _cell_value_type(v_ac)
-                    sd.value_diffs.append((coord, t_ex, t_ac))
-                    if compare_types and t_ex != t_ac:
-                        sd.type_diffs.append((coord, t_ex, t_ac))
-
-                # formula-specific comparison (only meaningful if both look like formulas)
-                if compare_formulas:
-                    f_ex = v_ex if isinstance(v_ex, str) and v_ex.startswith("=") else None
-                    f_ac = v_ac if isinstance(v_ac, str) and v_ac.startswith("=") else None
-                    if (f_ex is not None) or (f_ac is not None):
-                        if f_ex != f_ac:
-                            sd.formula_diffs.append(coord)
-
-                # style comparison
-                if compare_styles:
-                    fp_ex = _style_fingerprint(cell_ex)
-                    fp_ac = _style_fingerprint(cell_ac)
-                    for key in fp_ex:
-                        if fp_ex.get(key) != fp_ac.get(key):
-                            sd.style_diffs.append((coord, key))
-
-        # structural comparisons
-        if compare_merged:
-            merged_ex = {str(m) for m in ws_ex.merged_cells.ranges}
-            merged_ac = {str(m) for m in ws_ac.merged_cells.ranges}
-            sd.merged_diff = merged_ex != merged_ac
-
-        if compare_freeze:
-            sd.freeze_diff = bool(ws_ex.freeze_panes) != bool(ws_ac.freeze_panes) or (
-                str(ws_ex.freeze_panes) != str(ws_ac.freeze_panes)
-            )
-
-        if compare_filter:
-            af_ex = ws_ex.auto_filter.ref if ws_ex.auto_filter else None
-            af_ac = ws_ac.auto_filter.ref if ws_ac.auto_filter else None
-            sd.auto_filter_diff = (af_ex or "") != (af_ac or "")
-
-        if compare_print:
-            pa_ex = ws_ex.print_area
-            pa_ac = ws_ac.print_area
-            sd.print_area_diff = (pa_ex or "") != (pa_ac or "")
-
+        _compare_sheet_cells(
+            ws_ex,
+            ws_ac,
+            sd,
+            max_row,
+            max_col,
+            compare_values,
+            compare_types,
+            compare_formulas,
+            compare_styles,
+        )
+        _compare_sheet_structures(
+            ws_ex,
+            ws_ac,
+            sd,
+            compare_merged,
+            compare_freeze,
+            compare_filter,
+            compare_print,
+        )
         diff.sheets.append(sd)
 
     return diff
 
 
-# ── rendering ───────────────────────────────────────────────────────────
+def _render_sheet_diff_details(s: SheetDiff, lines: list[str]) -> tuple[int, int]:
+    val_cnt = 0
+    form_cnt = 0
+    if s.dimension_expected != s.dimension_actual:
+        lines.append(f"    dimension: expected {s.dimension_expected} actual {s.dimension_actual}")
+    if s.value_diffs:
+        val_cnt = len(s.value_diffs)
+        lines.append(f"    value diffs: {val_cnt} cells")
+        for coord, t_ex, t_ac in s.value_diffs[:20]:
+            lines.append(f"      {coord}  ({t_ex} -> {t_ac})")
+        if len(s.value_diffs) > 20:
+            lines.append(f"      ... and {len(s.value_diffs) - 20} more")
+    if s.formula_diffs:
+        form_cnt = len(s.formula_diffs)
+        lines.append(f"    formula diffs: {form_cnt} cells")
+        for coord in s.formula_diffs[:20]:
+            lines.append(f"      {coord}")
+        if len(s.formula_diffs) > 20:
+            lines.append(f"      ... and {len(s.formula_diffs) - 20} more")
+    if s.type_diffs:
+        lines.append(f"    type diffs: {len(s.type_diffs)}")
+    if s.style_diffs:
+        cats = sorted({c for _, c in s.style_diffs})
+        lines.append(f"    style diffs: {len(s.style_diffs)} cells (categories: {', '.join(cats)})")
+    if s.merged_diff:
+        lines.append("    merged ranges differ")
+    if s.freeze_diff:
+        lines.append("    freeze panes differ")
+    if s.auto_filter_diff:
+        lines.append("    auto filter differs")
+    if s.print_area_diff:
+        lines.append("    print area differs")
+    return val_cnt, form_cnt
+
 
 def render_text(diff: WorkbookDiff) -> str:
-    lines: list[str] = []
-    lines.append(f"expected: {diff.expected_path}")
-    lines.append(f"actual:   {diff.actual_path}")
+    lines: list[str] = [f"expected: {diff.expected_path}", f"actual:   {diff.actual_path}"]
     if diff.read_errors:
-        lines.append("")
-        lines.append("READ ERRORS:")
+        lines.extend(["", "READ ERRORS:"])
         for e in diff.read_errors:
             lines.append(f"  - {e}")
         return "\n".join(lines)
@@ -330,8 +411,7 @@ def render_text(diff: WorkbookDiff) -> str:
         lines.append("RESULT: identical (no differences in compared modes)")
         return "\n".join(lines)
 
-    lines.append("")
-    lines.append("DIFFERENCES:")
+    lines.extend(["", "DIFFERENCES:"])
     total_value = 0
     total_formula = 0
     for s in diff.sheets:
@@ -344,49 +424,26 @@ def render_text(diff: WorkbookDiff) -> str:
         if s.missing_in_actual:
             lines.append("    sheet missing in actual")
             continue
-        if s.dimension_expected != s.dimension_actual:
-            lines.append(f"    dimension: expected {s.dimension_expected} "
-                         f"actual {s.dimension_actual}")
-        if s.value_diffs:
-            total_value += len(s.value_diffs)
-            lines.append(f"    value diffs: {len(s.value_diffs)} cells")
-            for coord, t_ex, t_ac in s.value_diffs[:20]:
-                lines.append(f"      {coord}  ({t_ex} → {t_ac})")
-            if len(s.value_diffs) > 20:
-                lines.append(f"      ... and {len(s.value_diffs) - 20} more")
-        if s.formula_diffs:
-            total_formula += len(s.formula_diffs)
-            lines.append(f"    formula diffs: {len(s.formula_diffs)} cells")
-            for coord in s.formula_diffs[:20]:
-                lines.append(f"      {coord}")
-            if len(s.formula_diffs) > 20:
-                lines.append(f"      ... and {len(s.formula_diffs) - 20} more")
-        if s.type_diffs:
-            lines.append(f"    type diffs: {len(s.type_diffs)}")
-        if s.style_diffs:
-            cats = sorted({c for _, c in s.style_diffs})
-            lines.append(f"    style diffs: {len(s.style_diffs)} cells "
-                         f"(categories: {', '.join(cats)})")
-        if s.merged_diff:
-            lines.append("    merged ranges differ")
-        if s.freeze_diff:
-            lines.append("    freeze panes differ")
-        if s.auto_filter_diff:
-            lines.append("    auto filter differs")
-        if s.print_area_diff:
-            lines.append("    print area differs")
+        v_c, f_c = _render_sheet_diff_details(s, lines)
+        total_value += v_c
+        total_formula += f_c
 
-    lines.append("")
-    lines.append(f"TOTAL: value={total_value} formula={total_formula} "
-                 f"sheets_with_diff={sum(1 for s in diff.sheets if s.has_any_diff)}")
+    lines.extend(
+        [
+            "",
+            f"TOTAL: value={total_value} formula={total_formula} sheets_with_diff={sum(1 for s in diff.sheets if s.has_any_diff)}",
+        ]
+    )
     return "\n".join(lines)
 
 
 # ── CLI ─────────────────────────────────────────────────────────────────
 
+
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("expected", help="path to expected (golden) workbook")
     p.add_argument("actual", help="path to actual workbook")
     p.add_argument("--json", action="store_true", help="emit JSON instead of text")
@@ -410,7 +467,8 @@ def main() -> int:
         return 2
 
     diff = compare(
-        exp_path, act_path,
+        exp_path,
+        act_path,
         compare_values=not args.no_values,
         compare_formulas=not args.no_formulas,
         compare_types=not args.no_types,

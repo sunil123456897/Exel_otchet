@@ -1,5 +1,4 @@
-# Minimal dev config for the runtime-only main branch.
-# Full pytest config and tests-specific ignores live in the experiments branch.
+# Project lint, typing, and pytest configuration.
 
 [tool.ruff]
 target-version = "py312"

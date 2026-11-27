@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import flet as ft
 from ui.bridge import BackendBridge
@@ -10,17 +10,132 @@ from ui.state import AppState
 from ui.theme import AppTheme, card_container, stat_card
 
 
-def build_aliases_view(
+def _open_edit_dialog(
+    page: ft.Page,
+    state: AppState,
+    bridge: BackendBridge,
+    alias_item: dict[str, Any],
+    on_saved: Callable[[], None],
+) -> None:
+    aid = alias_item.get("id")
+    if aid is None:
+        return
+
+    edit_master = ft.TextField(
+        label="Имя в Мастер-отчете",
+        value=alias_item.get("master_customer", ""),
+        dense=True,
+        width=300,
+    )
+    edit_rsch = ft.TextField(
+        label="Имя в РСЧ / Выписке",
+        value=alias_item.get("rsch_customer", ""),
+        dense=True,
+        width=300,
+    )
+    edit_notes = ft.TextField(
+        label="Примечание",
+        value=alias_item.get("notes", "") or "",
+        dense=True,
+        width=300,
+    )
+
+    def _save_edit(e: Any) -> None:
+        m = edit_master.value.strip() if edit_master.value else ""
+        r = edit_rsch.value.strip() if edit_rsch.value else ""
+        n = edit_notes.value.strip() if edit_notes.value else ""
+        if not m or not r:
+            state.show_toast("Имена не могут быть пустыми", "warning")
+            return
+        if bridge.update_alias(aid, m, r, n):
+            page.pop_dialog()
+            on_saved()
+
+    dlg = ft.AlertDialog(
+        title=ft.Text("Редактировать синоним", weight=ft.FontWeight.BOLD),
+        content=ft.Column(
+            controls=[edit_master, edit_rsch, edit_notes],
+            tight=True,
+            spacing=10,
+        ),
+        actions=[
+            ft.TextButton("Отмена", on_click=lambda e: page.pop_dialog()),
+            ft.Button(
+                content="Сохранить",
+                style=ft.ButtonStyle(
+                    color=ft.Colors.WHITE,
+                    bgcolor=AppTheme.PRIMARY,
+                ),
+                on_click=_save_edit,
+            ),
+        ],
+    )
+    page.show_dialog(dlg)
+
+
+def _build_alias_row(
+    idx: int,
+    item: dict[str, Any],
+    state: AppState,
+    page: ft.Page,
+    bridge: BackendBridge,
+    on_refresh: Callable[[], None],
+) -> ft.DataRow:
+    alias_id = item.get("id")
+    m_name = item.get("master_customer", "")
+    r_name = item.get("rsch_customer", "")
+    notes = item.get("notes", "") or "-"
+    is_even = idx % 2 == 0
+    row_bg = (
+        (AppTheme.DARK_SURFACE_VARIANT if state.dark_mode else AppTheme.LIGHT_SURFACE_VARIANT)
+        if not is_even
+        else ft.Colors.TRANSPARENT
+    )
+
+    def _delete_handler() -> None:
+        if alias_id is not None and bridge.delete_alias(alias_id):
+            on_refresh()
+
+    item_copy = dict(item)
+
+    return ft.DataRow(
+        color=row_bg,
+        cells=[
+            ft.DataCell(ft.Text(m_name, weight=ft.FontWeight.W_500, size=13)),
+            ft.DataCell(ft.Icon(ft.Icons.COMPARE_ARROWS, size=14, color=AppTheme.PRIMARY)),
+            ft.DataCell(ft.Text(r_name, weight=ft.FontWeight.W_500, size=13)),
+            ft.DataCell(ft.Text(notes, size=12, color=AppTheme.TEXT_MUTED)),
+            ft.DataCell(
+                ft.Row(
+                    controls=[
+                        ft.IconButton(
+                            icon=ft.Icons.EDIT,
+                            icon_size=16,
+                            tooltip="Редактировать",
+                            on_click=lambda e: _open_edit_dialog(page, state, bridge, item_copy, on_refresh),
+                        ),
+                        ft.IconButton(
+                            icon=ft.Icons.DELETE_OUTLINE,
+                            icon_size=16,
+                            icon_color=AppTheme.ERROR,
+                            tooltip="Удалить синоним",
+                            on_click=lambda e: _delete_handler(),
+                        ),
+                    ],
+                    spacing=2,
+                    tight=True,
+                )
+            ),
+        ],
+    )
+
+
+def _build_add_card(
     state: AppState,
     bridge: BackendBridge,
     page: ft.Page,
+    on_added: Callable[[], None],
 ) -> ft.Control:
-    """Build the customer aliases management view."""
-
-    search_query = [""]
-    aliases_list = bridge.get_all_aliases()
-
-    # Form inputs for new alias
     master_input = ft.TextField(
         label="Имя в Мастер-отчете",
         hint_text="Например: ООО Ромашка",
@@ -42,7 +157,6 @@ def build_aliases_view(
         width=200,
     )
 
-    # Clear pending state once consumed
     state.pending_alias_master = ""
     state.pending_alias_rsch = ""
 
@@ -59,7 +173,7 @@ def build_aliases_view(
             master_input.value = ""
             rsch_input.value = ""
             notes_input.value = ""
-            _refresh_table()
+            on_added()
 
     def _focus_rsch() -> None:
         if hasattr(page, "run_task"):
@@ -81,7 +195,7 @@ def build_aliases_view(
         on_click=_save_new_alias,
     )
 
-    add_card = card_container(
+    return card_container(
         content=ft.Row(
             controls=[
                 master_input,
@@ -100,145 +214,24 @@ def build_aliases_view(
         subtitle="Связывает разные варианты написания одной компании в Мастер-отчете и банковских выписках",
     )
 
-    # Search bar & counter
-    count_text = ft.Text(
-        f"Всего синонимов: {len(aliases_list)}", size=12, color=AppTheme.TEXT_MUTED
-    )
 
-    def _on_search(val: str) -> None:
-        search_query[0] = val
-        nonlocal aliases_list
-        aliases_list = bridge.search_aliases(val) if val.strip() else bridge.get_all_aliases()
-        _update_table_control()
-        page.update()
-
-    search_field = ft.TextField(
-        hint_text="Быстрый поиск по имени контрагента...",
-        prefix_icon=ft.Icons.SEARCH,
-        dense=True,
-        on_change=lambda e: _on_search(e.control.value or ""),
-        width=280,
-    )
-
+def build_aliases_view(
+    state: AppState,
+    bridge: BackendBridge,
+    page: ft.Page,
+) -> ft.Control:
+    """Build the customer aliases management view."""
+    search_query = [""]
+    aliases_list: list[dict[str, Any]] = bridge.get_all_aliases()
+    count_text = ft.Text(f"Всего синонимов: {len(aliases_list)}", size=12, color=AppTheme.TEXT_MUTED)
     table_container = ft.Container()
-
-    def _open_edit_dialog(alias_item: dict[str, Any]) -> None:
-        aid = alias_item.get("id")
-        if aid is None:
-            return
-
-        edit_master = ft.TextField(
-            label="Имя в Мастер-отчете",
-            value=alias_item.get("master_customer", ""),
-            dense=True,
-            width=300,
-        )
-        edit_rsch = ft.TextField(
-            label="Имя в РСЧ / Выписке",
-            value=alias_item.get("rsch_customer", ""),
-            dense=True,
-            width=300,
-        )
-        edit_notes = ft.TextField(
-            label="Примечание",
-            value=alias_item.get("notes", "") or "",
-            dense=True,
-            width=300,
-        )
-
-        def _save_edit(e: Any) -> None:
-            m = edit_master.value.strip() if edit_master.value else ""
-            r = edit_rsch.value.strip() if edit_rsch.value else ""
-            n = edit_notes.value.strip() if edit_notes.value else ""
-            if not m or not r:
-                state.show_toast("Имена не могут быть пустыми", "warning")
-                return
-            if bridge.update_alias(aid, m, r, n):
-                page.pop_dialog()
-                _refresh_table()
-
-        dlg = ft.AlertDialog(
-            title=ft.Text("Редактировать синоним", weight=ft.FontWeight.BOLD),
-            content=ft.Column(
-                controls=[edit_master, edit_rsch, edit_notes],
-                tight=True,
-                spacing=10,
-            ),
-            actions=[
-                ft.TextButton("Отмена", on_click=lambda e: page.pop_dialog()),
-                ft.Button(
-                    content="Сохранить",
-                    style=ft.ButtonStyle(
-                        color=ft.Colors.WHITE,
-                        bgcolor=AppTheme.PRIMARY,
-                    ),
-                    on_click=_save_edit,
-                ),
-            ],
-        )
-        page.show_dialog(dlg)
 
     def _render_rows() -> list[ft.DataRow]:
         count_text.value = f"Показано: {len(aliases_list)}"
-
-        rows = []
-        for idx, item in enumerate(aliases_list):
-            alias_id = item.get("id")
-            m_name = item.get("master_customer", "")
-            r_name = item.get("rsch_customer", "")
-            notes = item.get("notes", "") or "-"
-            is_even = idx % 2 == 0
-            row_bg = (
-                (
-                    AppTheme.DARK_SURFACE_VARIANT
-                    if state.dark_mode
-                    else AppTheme.LIGHT_SURFACE_VARIANT
-                )
-                if not is_even
-                else ft.Colors.TRANSPARENT
-            )
-
-            def _delete_handler(aid: int | None = alias_id) -> None:
-                if aid is not None and bridge.delete_alias(aid):
-                    _refresh_table()
-
-            item_copy = dict(item)
-
-            rows.append(
-                ft.DataRow(
-                    color=row_bg,
-                    cells=[
-                        ft.DataCell(ft.Text(m_name, weight=ft.FontWeight.W_500, size=13)),
-                        ft.DataCell(
-                            ft.Icon(ft.Icons.COMPARE_ARROWS, size=14, color=AppTheme.PRIMARY)
-                        ),
-                        ft.DataCell(ft.Text(r_name, weight=ft.FontWeight.W_500, size=13)),
-                        ft.DataCell(ft.Text(notes, size=12, color=AppTheme.TEXT_MUTED)),
-                        ft.DataCell(
-                            ft.Row(
-                                controls=[
-                                    ft.IconButton(
-                                        icon=ft.Icons.EDIT,
-                                        icon_size=16,
-                                        tooltip="Редактировать",
-                                        on_click=lambda e, it=item_copy: _open_edit_dialog(it),
-                                    ),
-                                    ft.IconButton(
-                                        icon=ft.Icons.DELETE_OUTLINE,
-                                        icon_size=16,
-                                        icon_color=AppTheme.ERROR,
-                                        tooltip="Удалить синоним",
-                                        on_click=lambda e, fn=_delete_handler: fn(),
-                                    ),
-                                ],
-                                spacing=2,
-                                tight=True,
-                            )
-                        ),
-                    ],
-                )
-            )
-
+        rows = [
+            _build_alias_row(idx, item, state, page, bridge, _refresh_table)
+            for idx, item in enumerate(aliases_list)
+        ]
         if not rows:
             rows.append(
                 ft.DataRow(
@@ -251,21 +244,11 @@ def build_aliases_view(
                     ]
                 )
             )
-
         return rows
-
-    def _refresh_table() -> None:
-        nonlocal aliases_list
-        q = search_query[0]
-        aliases_list = bridge.search_aliases(q) if q.strip() else bridge.get_all_aliases()
-        _update_table_control()
-        page.update()
 
     def _update_table_control() -> None:
         def _col(title: str) -> ft.DataColumn:
-            return ft.DataColumn(
-                label=cast(Any, ft.Text(title, weight=ft.FontWeight.BOLD, size=12))
-            )
+            return ft.DataColumn(label=cast(Any, ft.Text(title, weight=ft.FontWeight.BOLD, size=12)))
 
         table_container.content = ft.DataTable(
             columns=[
@@ -282,7 +265,28 @@ def build_aliases_view(
             column_spacing=16,
         )
 
+    def _refresh_table() -> None:
+        nonlocal aliases_list
+        q = search_query[0]
+        aliases_list = bridge.search_aliases(q) if q.strip() else bridge.get_all_aliases()
+        _update_table_control()
+        page.update()
+
+    def _on_search(val: str) -> None:
+        search_query[0] = val
+        _refresh_table()
+
     _update_table_control()
+
+    search_field = ft.TextField(
+        hint_text="Быстрый поиск по имени контрагента...",
+        prefix_icon=ft.Icons.SEARCH,
+        dense=True,
+        on_change=lambda e: _on_search(e.control.value or ""),
+        width=280,
+    )
+
+    add_card = _build_add_card(state, bridge, page, _refresh_table)
 
     list_card = card_container(
         content=ft.Column(
@@ -324,11 +328,7 @@ def build_aliases_view(
     )
 
     return ft.Column(
-        controls=[
-            stats_strip,
-            add_card,
-            list_card,
-        ],
+        controls=[stats_strip, add_card, list_card],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,
         expand=True,

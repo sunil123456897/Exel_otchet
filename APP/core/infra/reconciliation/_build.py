@@ -348,6 +348,99 @@ def build_reconciliation_report(
                 wb_out.close()
 
 
+def _collect_all_combined_sheet_rows(
+    ordered_master_paths: list[tuple[str, Path | str]],
+    rsch_wb: Workbook,
+    effective_target_date: Optional[date],
+    drive_letters: tuple[str, ...],
+    alias_repo: Optional[Any],
+) -> list[tuple[str, list[str], list[ReconciliationRow]]]:
+    sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]] = []
+    for sheet_name, master_path_value in ordered_master_paths:
+        master_path = Path(master_path_value)
+        if not path_exists_with_timeout(master_path):
+            raise FileNotFoundError(f"Не найден мастер-отчет {sheet_name}: {master_path}")
+        with _local_read_path(master_path, drive_letters) as master_read_path:
+            master_wb = None
+            try:
+                master_wb = load_workbook(master_read_path, data_only=True)
+                _, master_headers, rows = _build_reconciliation_sheet_data(
+                    master_wb,
+                    rsch_wb,
+                    effective_target_date,
+                    alias_repo=alias_repo,
+                )
+            finally:
+                if master_wb is not None:
+                    master_wb.close()
+        sheet_rows.append((sheet_name, master_headers, rows))
+    return sheet_rows
+
+
+def _apply_global_cooccurrence(
+    sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]],
+) -> list[tuple[str, list[str], list[ReconciliationRow]]]:
+    all_rows_flat: list[ReconciliationRow] = []
+    for _, _, _rows in sheet_rows:
+        all_rows_flat.extend(_rows)
+    upgraded_rows = _cooccurrence_upgrade(all_rows_flat)
+
+    idx = 0
+    new_sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]] = []
+    for _sheet_name, _master_headers, _rows in sheet_rows:
+        new_sheet_rows.append((_sheet_name, _master_headers, upgraded_rows[idx : idx + len(_rows)]))
+        idx += len(_rows)
+    return new_sheet_rows
+
+
+def _render_combined_sheets(
+    wb_out: Workbook,
+    default_ws: Worksheet,
+    sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]],
+    master_keys: Any,
+) -> dict[str, int]:
+    matched_rsch_ids = {
+        row_id for _, _, rows in sheet_rows for row_id in _matched_rsch_row_ids(rows)
+    }
+    rsch_only_owners: dict[str, str] = {}
+    curator_routing = _build_curator_routing(master_keys)
+    if curator_routing:
+        for _, _, rows in sheet_rows:
+            for row in rows:
+                if _is_rsch_only_no_curator_row(row) and row.rsch is not None:
+                    owner = _infer_rsch_row_owner(row.rsch, curator_routing)
+                    if owner:
+                        rsch_only_owners[row.rsch.row_id] = owner
+
+    seen_unmatched_rsch_ids: set[str] = set()
+    counts: dict[str, int] = {}
+    for idx, (sheet_name, master_headers, rows) in enumerate(sheet_rows):
+        rows = _suppress_combined_rsch_only_rows(
+            rows,
+            matched_rsch_ids,
+            seen_unmatched_rsch_ids,
+            sheet_name,
+            rsch_only_owners,
+        )
+        rows = sorted(rows, key=_reconciliation_sort_key)
+
+        ws = default_ws if idx == 0 else wb_out.create_sheet()
+        assert ws is not None
+        truncated = sheet_name[:31]
+        if truncated in wb_out.sheetnames:
+            n = 2
+            while True:
+                alt = f"{truncated[:28]}({n})"
+                if alt not in wb_out.sheetnames:
+                    truncated = alt
+                    break
+                n += 1
+        ws.title = truncated
+        _write_reconciliation_sheet(ws, rows, master_headers)
+        counts[sheet_name] = len(rows)
+    return counts
+
+
 def build_combined_reconciliation_report(
     master_paths: Mapping[str, Path | str],
     rsch_path: Path | str,
@@ -375,8 +468,7 @@ def build_combined_reconciliation_report(
         try:
             wb_out = Workbook()
             default_ws = wb_out.active
-            counts: dict[str, int] = {}
-            sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]] = []
+            assert isinstance(default_ws, Worksheet)
             rsch_wb = load_workbook(rsch_read_path, data_only=True)
             effective_target_date = _resolve_combined_target_date(
                 ordered_master_paths,
@@ -384,89 +476,15 @@ def build_combined_reconciliation_report(
                 target_date,
                 drive_letters,
             )
-            for sheet_name, master_path_value in ordered_master_paths:
-                master_path = Path(master_path_value)
-                if not path_exists_with_timeout(master_path):
-                    raise FileNotFoundError(f"Не найден мастер-отчет {sheet_name}: {master_path}")
-                with _local_read_path(master_path, drive_letters) as master_read_path:
-                    master_wb = None
-                    try:
-                        master_wb = load_workbook(master_read_path, data_only=True)
-                        (
-                            _effective_date,
-                            master_headers,
-                            rows,
-                        ) = _build_reconciliation_sheet_data(
-                            master_wb,
-                            rsch_wb,
-                            effective_target_date,
-                            alias_repo=alias_repo,
-                        )
-                    finally:
-                        if master_wb is not None:
-                            master_wb.close()
-                sheet_rows.append((sheet_name, master_headers, rows))
-
-            # Global co-occurrence upgrade across ALL sheets
-            all_rows_flat: list[ReconciliationRow] = []
-            for _sheet_name, _master_headers, _rows in sheet_rows:
-                all_rows_flat.extend(_rows)
-            upgraded_rows = _cooccurrence_upgrade(all_rows_flat)
-
-            # Re-split upgraded rows back into sheets
-            idx = 0
-            new_sheet_rows: list[tuple[str, list[str], list[ReconciliationRow]]] = []
-            for _sheet_name, _master_headers, _rows in sheet_rows:
-                new_sheet_rows.append(
-                    (
-                        _sheet_name,
-                        _master_headers,
-                        upgraded_rows[idx : idx + len(_rows)],
-                    )
-                )
-                idx += len(_rows)
-            sheet_rows = new_sheet_rows
-
-            matched_rsch_ids = {
-                row_id
-                for _sheet_name, _master_headers, rows in sheet_rows
-                for row_id in _matched_rsch_row_ids(rows)
-            }
-            rsch_only_owners: dict[str, str] = {}
-            curator_routing = _build_curator_routing(master_paths.keys())
-            if curator_routing:
-                for _sheet_name, _master_headers, rows in sheet_rows:
-                    for row in rows:
-                        if _is_rsch_only_no_curator_row(row) and row.rsch is not None:
-                            owner = _infer_rsch_row_owner(row.rsch, curator_routing)
-                            if owner:
-                                rsch_only_owners[row.rsch.row_id] = owner
-            seen_unmatched_rsch_ids: set[str] = set()
-            for idx, (sheet_name, master_headers, rows) in enumerate(sheet_rows):
-                rows = _suppress_combined_rsch_only_rows(
-                    rows,
-                    matched_rsch_ids,
-                    seen_unmatched_rsch_ids,
-                    sheet_name,
-                    rsch_only_owners,
-                )
-                rows = sorted(rows, key=_reconciliation_sort_key)
-
-                ws = default_ws if idx == 0 else wb_out.create_sheet()
-                assert ws is not None  # active sheet / create_sheet always yield a sheet
-                # Excel sheet names limited to 31 chars; deduplicate if truncated name collides
-                truncated = sheet_name[:31]
-                if truncated in wb_out.sheetnames:
-                    n = 2
-                    while True:
-                        alt = f"{truncated[:28]}({n})"
-                        if alt not in wb_out.sheetnames:
-                            truncated = alt
-                            break
-                        n += 1
-                ws.title = truncated
-                _write_reconciliation_sheet(ws, rows, master_headers)
-                counts[sheet_name] = len(rows)
+            sheet_rows = _collect_all_combined_sheet_rows(
+                ordered_master_paths,
+                rsch_wb,
+                effective_target_date,
+                drive_letters,
+                alias_repo,
+            )
+            sheet_rows = _apply_global_cooccurrence(sheet_rows)
+            counts = _render_combined_sheets(wb_out, default_ws, sheet_rows, master_paths.keys())
 
             output_path.parent.mkdir(parents=True, exist_ok=True)
             backup_existing_excel_output(output_path)

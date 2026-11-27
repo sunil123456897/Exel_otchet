@@ -9,6 +9,9 @@ PROMPT_AI_SVERKA.md
 
 # Real firm workbooks — NEVER commit. These contain financial data.
 # The control-date golden test (tests/golden/test_control_date.py) enforces this.
+*.xlsx
+*.xls
+*.xlsb
 Master_Report.xlsx
 ДИАГ_РСЧ_*.xlsx
 РСЧ/
@@ -16,8 +19,11 @@ Master_Report.xlsx
 Ване/
 REPORTS/
 backups/
+tests/golden/backups/
 APP/cache.db
 APP/cache.db.*
+APP/cache.db-shm
+APP/cache.db-wal
 APP/config.yaml
 APP/employees.yaml
 APP/output/
@@ -42,6 +48,10 @@ __pycache__/
 .venv/
 .venv_backup/
 .pytest_cache/
+.mypy_cache/
+APP/.mypy_cache/
+.coverage
+coverage.xml
 
 # Secrets — never commit credentials
 .github_token
@@ -50,6 +60,7 @@ __pycache__/
 .env.local
 
 # Local agent workspaces — audit artifacts, scratch space, never commit
+.scratch/
 workspace/
 .agents/
 .codegraph/
@@ -115,9 +126,3 @@ docs/superpowers/
 # tests/simulation_runner.py / simulation_runner_real.py (--out ...), not specs.
 docs/qa/simulation_results.json
 docs/qa/simulation_real_results.json
-
-# Local dev-only test suite and dev dependencies.
-# GitHub (main-runtime) is intentionally runtime-only — the app updates from
-# GitHub Releases; tests live only in the developer's working copy.
-tests/
-requirements-dev.txt

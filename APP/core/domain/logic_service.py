@@ -6,7 +6,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional
 
 from core.domain.data_schemas import FinancialRowSchema
-from core.domain.interfaces import ILogicService, IPersistence, IValidator
+from core.domain.interfaces import ILogicService, IPersistence
+from core.domain.validator import (
+    Validator as Validator,
+)
 from core.domain.utils_helpers import (
     NumericParsingError,
     to_decimal,
@@ -14,136 +17,6 @@ from core.domain.utils_helpers import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Default junk/header detection strings (configurable via config.validation)
-_DEFAULT_JUNK_TOTALS = frozenset({"итого", "всего", "итог", "итог дня", "итоги дня"})
-_DEFAULT_JUNK_MARKERS = ("заказчик", "исполнитель", "приход", "расход")
-_DEFAULT_HEADER_WORDS = (
-    "% посредника",
-    "заказчик",
-    "исполнитель",
-    "сумма платежа",
-    "комиссия",
-    "итог",
-    "итого",
-    "всего",
-    "фильтры",
-    "посредник",
-    "приход",
-    "расход",
-)
-
-
-# Note [misc ignore]: the APP package is an intentional version source of
-# truth, so the same modules resolve under two identities (APP.core.* and
-# core.*) and mypy sees the interface base as Any. The subclassing is correct
-# at runtime; this is a documented mypy limitation, not a real type error.
-class Validator(IValidator):
-    """Валидатор строк данных — отбрасывает мусор и заголовки."""
-
-    def __init__(self, config: Dict[str, Any]) -> None:
-        self.config = config
-        v_cfg = config.get("validation", {})
-        self._junk_totals = frozenset(v_cfg.get("junk_totals", _DEFAULT_JUNK_TOTALS))
-        self._junk_markers = tuple(v_cfg.get("junk_markers", _DEFAULT_JUNK_MARKERS))
-        self._header_words = v_cfg.get("header_words", _DEFAULT_HEADER_WORDS)
-
-    @staticmethod
-    def _is_header_like(s_norm: str, header_words: tuple[str, ...]) -> bool:
-        """Check if a normalised string is a leaked column header.
-
-        Uses word-boundary matching so company names like 'Приходько'
-        don't match the header word 'приход'. Values containing digits
-        (e.g. '100.00 (комиссия)') are treated as data, not headers.
-        """
-        if any(c.isdigit() for c in s_norm):
-            return False
-        for w in header_words:
-            if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", s_norm):
-                return True
-        return False
-
-    def validate_row(self, row: Dict[str, Any]) -> bool:
-        """Return True if row contains valid financial data, False if junk/header."""
-        customer, contractor, filters = (
-            str(row.get("customer", "")).strip(),
-            str(row.get("contractor", "")).strip(),
-            str(row.get("filters", "")).strip(),
-        )
-        amount_val = row.get("amount")
-
-        def _is_empty_zero(v: Any) -> bool:
-            if v is None:
-                return True
-            return str(v).strip() in {"", "0", "0.00", "0.0", "0,00", "0,0"}
-
-        if not customer and not contractor and not filters and _is_empty_zero(amount_val):
-            return False
-
-        # Service metadata fields (private keys starting with '_') carry
-        # diagnostics like _template_warning_reason = 'unsupported header
-        # name: % -> % посредника; ...'. Those descriptions legitimately
-        # contain header words ('комиссия', 'фильтры', 'посредник'). The
-        # header-word filter used to scan EVERY field, so it matched the
-        # diagnostic text and rejected the whole row — which silently
-        # zeroed out the Boris/Ivan curator batches in auto-reconciliation
-        # (both files use aliased headers that trigger soft warnings).
-        # Skip private fields in the junk/header heuristics below.
-        def _is_service_field(key: str) -> bool:
-            return isinstance(key, str) and key.startswith("_")
-
-        for key, val in row.items():
-            if _is_service_field(key) or val is None:
-                continue
-            s_norm = " ".join(str(val).lower().split())
-            if self._is_header_like(s_norm, self._header_words):
-                return False
-
-        name_field_keys = ["customer", "contractor"]
-        name_fields_filled = sum(
-            1 for k in name_field_keys if row.get(k) and str(row.get(k)).strip()
-        )
-
-        non_name_marker_hits = 0
-        for k, v in row.items():
-            if v is None or k in name_field_keys or _is_service_field(k):
-                continue
-            v_str = " ".join(str(v).lower().split())
-            if any(m in v_str for m in self._junk_totals):
-                non_name_marker_hits += 1
-
-        if non_name_marker_hits >= 2:
-            return False
-
-        for key in ["amount", "income", "expense", "commission", "total"]:
-            v = row.get(key)
-            if v is None:
-                continue
-            v_str = " ".join(str(v).lower().split())
-            if self._is_header_like(v_str, self._header_words):
-                return False
-
-        if name_fields_filled >= 2:
-            row_str = " ".join(
-                " ".join(str(v).lower().split())
-                for k, v in row.items()
-                if v is not None and not _is_service_field(k)
-            )
-            if sum(1 for m in self._junk_markers if m in row_str) >= 3:
-                return False
-
-        try:
-            from pydantic import ValidationError
-
-            FinancialRowSchema(**row)
-            return True
-        except ValidationError as e:
-            logger.warning("Pydantic validation failed for data row: %s | Row: %s", e, row)
-            return False
-
-    def get_errors(self) -> List[str]:
-        """Вернуть список ошибок валидации (пусто — заглушка)."""
-        return []
 
 
 # ──────────────────────────────────────────────────────────────
