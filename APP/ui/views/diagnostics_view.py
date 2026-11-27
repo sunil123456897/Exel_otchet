@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.metadata
-import platform
 import sys
 from typing import Any, cast
 import flet as ft
@@ -11,13 +10,13 @@ import flet as ft
 from ui.bridge import BackendBridge
 from ui.components.picker_helpers import get_or_create_clipboard
 from ui.components.primitives import (
-    inline_metric,
+    metric_strip,
     page_header,
     primary_button,
     secondary_button,
 )
 from ui.state import AppState
-from ui.theme import MONO_FONT, AppTheme, _as_icon, card_container, status_badge
+from ui.theme import MONO_FONT, AppTheme, _as_icon, card_container
 
 
 def _safe_pkg_version(dist_name: str, fallback: str = "Отсутствует") -> str:
@@ -29,50 +28,24 @@ def _safe_pkg_version(dist_name: str, fallback: str = "Отсутствует") 
 
 def _build_diagnostics_kpi_strip(dark_mode: bool) -> ft.Row:
     python_ver = sys.version.split()[0]
-    os_info = platform.platform()
     calamine_ver = _safe_pkg_version("python-calamine")
     if calamine_ver == "Отсутствует":
         try:
             import python_calamine
 
-            calamine_ver = getattr(python_calamine, "__version__", "Rust Native (OK)")
+            calamine_ver = getattr(python_calamine, "__version__", "Rust OK")
         except Exception:
             calamine_ver = "Отсутствует"
     openpyxl_ver = _safe_pkg_version("openpyxl")
 
-    return ft.Row(
-        controls=[
-            inline_metric(
-                "Python",
-                python_ver,
-                icon=ft.Icons.TERMINAL,
-                dark_mode=dark_mode,
-                tooltip=f"ОС: {os_info}",
-            ),
-            inline_metric(
-                "Calamine",
-                calamine_ver,
-                icon=ft.Icons.FLASH_ON,
-                color=AppTheme.SUCCESS,
-                dark_mode=dark_mode,
-            ),
-            inline_metric(
-                "OpenPyXL",
-                openpyxl_ver,
-                icon=ft.Icons.GRID_ON,
-                color=AppTheme.INFO,
-                dark_mode=dark_mode,
-            ),
-            inline_metric(
-                "SQLite",
-                "WAL-режим",
-                icon=ft.Icons.STORAGE,
-                color=AppTheme.PRIMARY,
-                dark_mode=dark_mode,
-            ),
+    return metric_strip(
+        [
+            ("Python", python_ver, None),
+            ("Calamine", calamine_ver, AppTheme.SUCCESS),
+            ("OpenPyXL", openpyxl_ver, None),
+            ("SQLite", "WAL", AppTheme.PRIMARY),
         ],
-        spacing=10,
-        wrap=True,
+        dark_mode=dark_mode,
     )
 
 
@@ -183,8 +156,12 @@ def _build_live_logs_card(state: AppState, bridge: BackendBridge, page: ft.Page)
         focused_border_color=AppTheme.PRIMARY,
         border_radius=6,
     )
-    count_pill = status_badge("0 строк", status_type="info", dark_mode=state.dark_mode)
-    count_label = cast(ft.Text, cast(ft.Row, count_pill.content).controls[1])
+    count_label = ft.Text(
+        "0 / 0",
+        size=12,
+        font_family=MONO_FONT,
+        color=AppTheme.muted(state.dark_mode),
+    )
 
     def _compute_log_view() -> tuple[str, str]:
         all_lines = list(state.recent_logs)
@@ -269,7 +246,7 @@ def _build_live_logs_card(state: AppState, bridge: BackendBridge, page: ft.Page)
                         on_change=_on_query_change,
                         **AppTheme.field_style(state.dark_mode),
                     ),
-                    count_pill,
+                    count_label,
                 ],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -315,14 +292,14 @@ def build_diagnostics_view(
         controls=[
             page_header(
                 "Диагностика и журнал",
-                "Состояние среды, обслуживание SQLite cache.db и поток событий контроллеров",
+                "Обслуживание SQLite cache.db и поток событий контроллеров",
                 dark_mode=state.dark_mode,
+                meta=_build_diagnostics_kpi_strip(state.dark_mode),
             ),
-            _build_diagnostics_kpi_strip(state.dark_mode),
             _build_db_card(state, bridge, page),
             _build_live_logs_card(state, bridge, page),
         ],
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )

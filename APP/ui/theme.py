@@ -31,50 +31,50 @@ class AppTheme:
     SECONDARY = "#0ea5e9"
     ACCENT = "#10b981"
 
-    # Semantic Status Colors (Accounting grade - soft, high-contrast, non-neon)
+    # Semantic Status Colors (Accounting grade - restrained, non-neon)
     SUCCESS = "#10b981"
-    SUCCESS_BG = "#dcfce7"
-    SUCCESS_DARK_BG = "#064e3b"
-    SUCCESS_DARK_FG = "#a7f3d0"
+    SUCCESS_BG = "#e7f6ee"
+    SUCCESS_DARK_BG = "#0d3326"
+    SUCCESS_DARK_FG = "#6ee7b7"
 
     WARNING = "#f59e0b"
-    WARNING_BG = "#fef9c3"
-    WARNING_DARK_BG = "#78350f"
-    WARNING_DARK_FG = "#fde68a"
+    WARNING_BG = "#fef6dc"
+    WARNING_DARK_BG = "#3b270b"
+    WARNING_DARK_FG = "#fcd34d"
 
     ERROR = "#f43f5e"
-    ERROR_BG = "#fee2e2"
-    ERROR_DARK_BG = "#7f1d1d"
-    ERROR_DARK_FG = "#fecaca"
+    ERROR_BG = "#fdeaea"
+    ERROR_DARK_BG = "#3f151b"
+    ERROR_DARK_FG = "#fda4af"
 
     INFO = "#0284c7"
-    INFO_BG = "#e0f2fe"
+    INFO_BG = "#e6f2fc"
 
-    # Light Theme (Swiss Terminal Light: Clean Slate / Soft Ice Gray)
-    LIGHT_BG = "#f8fafc"
-    LIGHT_RAIL = "#f1f5f9"
-    LIGHT_SURFACE = "#ffffff"
-    LIGHT_SURFACE_VARIANT = "#f1f5f9"
-    LIGHT_TEXT = "#0f172a"
-    LIGHT_MUTED = "#475569"
-    LIGHT_BORDER = "#e2e8f0"
-    LIGHT_DIVIDER = "#e2e8f0"
-    LIGHT_HOVER = "#f8fafc"
+    # Light Theme (Archival Warm Stone & Carbon Ink — zero sterile blue/white glare)
+    LIGHT_BG = "#f6f5f1"
+    LIGHT_RAIL = "#eceae3"
+    LIGHT_SURFACE = "#fcfbf9"
+    LIGHT_SURFACE_VARIANT = "#f1efe9"
+    LIGHT_TEXT = "#18181b"
+    LIGHT_MUTED = "#57534e"
+    LIGHT_BORDER = "#dfdcd3"
+    LIGHT_DIVIDER = "#e5e2d9"
+    LIGHT_HOVER = "#f1efe9"
 
-    # Dark Theme (Deep Charcoal Focus: Slate 950 - zero blue glare)
-    DARK_BG = "#0b0f19"
-    DARK_RAIL = "#0f1524"
-    DARK_SURFACE = "#111827"
-    DARK_SURFACE_VARIANT = "#1e293b"
-    DARK_TEXT = "#f8fafc"
-    DARK_MUTED = "#94a3b8"
-    DARK_BORDER = "#1e293b"
-    DARK_DIVIDER = "#1e293b"
-    DARK_HOVER = "#1f293d"
+    # Dark Theme (Machined Neutral Graphite — zero generic Tailwind blue-slate tint)
+    DARK_BG = "#111214"
+    DARK_RAIL = "#0c0d0f"
+    DARK_SURFACE = "#181a1e"
+    DARK_SURFACE_VARIANT = "#202329"
+    DARK_TEXT = "#f3f4f6"
+    DARK_MUTED = "#9ca3af"
+    DARK_BORDER = "#272a31"
+    DARK_DIVIDER = "#23262c"
+    DARK_HOVER = "#23262d"
 
     # Universal aliases
-    TEXT_MUTED = "#64748b"
-    BORDER = "#e2e8f0"
+    TEXT_MUTED = "#57534e"
+    BORDER = "#dfdcd3"
 
     @classmethod
     def canvas(cls, dark_mode: bool) -> str:
@@ -110,7 +110,7 @@ class AppTheme:
 
     @classmethod
     def input_border(cls, dark_mode: bool) -> str:
-        return "#334155" if dark_mode else "#cbd5e1"
+        return "#353944" if dark_mode else "#c9c4b8"
 
     @classmethod
     def field_style(cls, dark_mode: bool) -> dict[str, Any]:
@@ -150,7 +150,7 @@ class AppTheme:
             thickness=6,
             radius=6,
             interactive=True,
-            thumb_color=cls.DARK_SURFACE_VARIANT if dark_mode else "#cbd5e1",
+            thumb_color="#353944" if dark_mode else "#c9c4b8",
         )
         base_style = ft.TextStyle(color=text_col, font_family=SANS_FONT)
         text_theme = ft.TextTheme(
@@ -177,9 +177,9 @@ class AppTheme:
         )
         nav_rail_theme = ft.NavigationRailTheme(
             bgcolor=cls.rail_bg(dark_mode),
-            indicator_color=ft.Colors.with_opacity(0.14, cls.PRIMARY),
-            selected_label_text_style=ft.TextStyle(color=cls.PRIMARY, font_family=SANS_FONT, weight=ft.FontWeight.W_600, size=13),
-            unselected_label_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=13),
+            indicator_color=ft.Colors.with_opacity(0.10, cls.PRIMARY),
+            selected_label_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, weight=ft.FontWeight.W_600, size=13),
+            unselected_label_text_style=ft.TextStyle(color=muted_col, font_family=SANS_FONT, size=13),
         )
         outlined_theme = ft.OutlinedButtonTheme(
             style=ft.ButtonStyle(
@@ -256,19 +256,14 @@ def card_container(
     icon: str | ft.IconData | None = None,
     actions: Optional[list[ft.Control]] = None,
     expand: bool = False,
-    padding: int = 16,
+    padding: int = 18,
     dark_mode: bool = False,
 ) -> ft.Container:
-    """Wrap content in a crisp surface card with hairline border and optional header."""
+    """Wrap content in a flat hairline surface without decorative icon-box clutter."""
     header_controls: list[ft.Control] = []
     if icon:
         header_controls.append(
-            ft.Container(
-                content=ft.Icon(_as_icon(icon), size=15, color=AppTheme.PRIMARY),
-                padding=ft.Padding.all(6),
-                border_radius=6,
-                bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
-            )
+            ft.Icon(_as_icon(icon), size=15, color=AppTheme.muted(dark_mode))
         )
     if title:
         header_controls.append(
@@ -297,22 +292,32 @@ def card_container(
 
     card_items: list[ft.Control] = []
     if header_row:
-        card_items.append(header_row)
         if subtitle:
             card_items.append(
-                ft.Container(
-                    content=ft.Text(subtitle, size=12, color=AppTheme.muted(dark_mode)),
-                    padding=ft.Padding.only(left=2, top=-4),
+                ft.Column(
+                    controls=[
+                        header_row,
+                        ft.Text(subtitle, size=12, color=AppTheme.muted(dark_mode)),
+                    ],
+                    spacing=3,
+                    tight=True,
                 )
             )
+        else:
+            card_items.append(header_row)
         card_items.append(ft.Divider(height=1, color=AppTheme.divider(dark_mode)))
 
     card_items.append(content)
 
     return ft.Container(
-        content=ft.Column(controls=card_items, spacing=10, expand=expand),
+        content=ft.Column(
+            controls=card_items,
+            spacing=12,
+            expand=expand,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
         padding=padding,
-        border_radius=10,
+        border_radius=8,
         bgcolor=AppTheme.surface(dark_mode),
         border=ft.Border.all(1, AppTheme.border(dark_mode)),
         expand=expand,

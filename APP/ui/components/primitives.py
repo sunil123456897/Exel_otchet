@@ -86,11 +86,12 @@ def page_header(
     *,
     dark_mode: bool = False,
     actions: Optional[Sequence[ft.Control]] = None,
+    meta: Optional[ft.Control] = None,
 ) -> ft.Container:
-    """Render a clean desktop section header without eyebrow kickers or emoji noise."""
+    """Render an architectural desktop section header with optional inline telemetry."""
     title_col = ft.Column(
         controls=[
-            ft.Text(title, size=20, weight=ft.FontWeight.BOLD, color=AppTheme.text(dark_mode)),
+            ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=AppTheme.text(dark_mode)),
             ft.Text(subtitle, size=12, color=AppTheme.muted(dark_mode))
             if subtitle
             else ft.Container(height=0),
@@ -99,6 +100,8 @@ def page_header(
         expand=True,
     )
     row_controls: list[ft.Control] = [title_col]
+    if meta is not None:
+        row_controls.append(meta)
     if actions:
         row_controls.append(
             ft.Row(
@@ -112,8 +115,79 @@ def page_header(
             controls=row_controls,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=16,
         ),
-        padding=ft.Padding.only(bottom=4),
+        padding=ft.Padding.only(bottom=6),
+    )
+
+
+def metric_strip(
+    items: Sequence[tuple[str, str | int, Optional[str]]],
+    *,
+    dark_mode: bool = False,
+) -> ft.Row:
+    """Render unboxed typographic hairline-separated metrics (zero card-cage clutter)."""
+    controls: list[ft.Control] = []
+    muted = AppTheme.muted(dark_mode)
+    ink = AppTheme.text(dark_mode)
+    div_col = AppTheme.divider(dark_mode)
+
+    for idx, (label, val, dot_color) in enumerate(items):
+        if idx > 0:
+            controls.append(ft.Container(width=1, height=22, bgcolor=div_col))
+        val_parts: list[ft.Control] = []
+        if dot_color:
+            val_parts.append(ft.Container(width=6, height=6, border_radius=3, bgcolor=dot_color))
+        val_parts.append(
+            ft.Text(
+                str(val),
+                size=13,
+                weight=ft.FontWeight.W_600,
+                font_family=MONO_FONT,
+                color=ink,
+                no_wrap=True,
+            )
+        )
+        controls.append(
+            ft.Column(
+                controls=[
+                    ft.Text(label, size=11, color=muted, no_wrap=True),
+                    ft.Row(
+                        controls=val_parts,
+                        spacing=6,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=1,
+                tight=True,
+            )
+        )
+    return ft.Row(
+        controls=controls,
+        spacing=10,
+        tight=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        wrap=True,
+    )
+
+
+def list_row_item(
+    content: ft.Control,
+    *,
+    dark_mode: bool = False,
+    alt: bool = False,
+    is_last: bool = False,
+    padding_v: int = 9,
+) -> ft.Container:
+    """Flat hairline-separated list row avoiding nested card-in-card cages."""
+    return ft.Container(
+        content=content,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=padding_v),
+        bgcolor=AppTheme.surface_alt(dark_mode) if alt else ft.Colors.TRANSPARENT,
+        border=None
+        if is_last
+        else ft.Border.only(bottom=ft.BorderSide(1, AppTheme.divider(dark_mode))),
     )
 
 
@@ -219,12 +293,7 @@ def empty_state(
 ) -> ft.Container:
     """Centered empty/no-results panel with explicit recovery actions."""
     controls: list[ft.Control] = [
-        ft.Container(
-            content=ft.Icon(_as_icon(icon), size=28, color=AppTheme.PRIMARY),
-            padding=ft.Padding.all(10),
-            border_radius=8,
-            bgcolor=ft.Colors.with_opacity(0.08, AppTheme.PRIMARY),
-        ),
+        ft.Icon(_as_icon(icon), size=26, color=AppTheme.muted(dark_mode)),
         ft.Text(
             title,
             size=14,

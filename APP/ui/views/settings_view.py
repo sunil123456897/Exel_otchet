@@ -204,30 +204,10 @@ def build_settings_view(
     )
 
     muted = AppTheme.muted(state.dark_mode)
-    info_card = card_container(
-        content=ft.Column(
-            controls=[
-                ft.Text(
-                    "• Ротационный бэкап: перед перезаписью Master_Report.xlsx сохраняется защищенная копия в backups/.",
-                    size=12,
-                    color=muted,
-                ),
-                ft.Text(
-                    "• Устойчивость к сбоям SMB: недоступный сетевой диск изолируется по таймауту и не блокирует интерфейс.",
-                    size=12,
-                    color=muted,
-                ),
-                ft.Text(
-                    "• Локальное хранилище SQLite WAL: данные сессий и алиасы остаются на рабочей машине без отправки наружу.",
-                    size=12,
-                    color=muted,
-                ),
-            ],
-            spacing=6,
-        ),
-        title="Гарантии надежности и сохранности данных",
-        icon=ft.Icons.SECURITY,
-        dark_mode=state.dark_mode,
+    footer_note = ft.Text(
+        "Локальное хранение в APP/config.yaml и SQLite WAL · Ротационные копии Master_Report.xlsx сохраняются в backups/ · Недоступные SMB-диски изолируются по таймауту.",
+        size=12,
+        color=muted,
     )
 
     return ft.Column(
@@ -238,9 +218,9 @@ def build_settings_view(
                 dark_mode=state.dark_mode,
             ),
             paths_card,
-            info_card,
+            footer_note,
         ],
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )

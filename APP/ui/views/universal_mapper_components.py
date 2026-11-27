@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional, cast
 
 import flet as ft
 
-from ui.components.primitives import inline_metric, secondary_button
+from ui.components.primitives import metric_strip, secondary_button
 from ui.state import AppState
 from ui.theme import MONO_FONT, AppTheme, card_container, status_badge
 
@@ -199,32 +199,21 @@ def build_file_card(
 
 
 def build_kpi_strip(last_res: Any, *, dark_mode: bool = False) -> ft.Control:
-    """Render top telemetry strip for universal reconciliation."""
-    matched_exact = last_res.matched_exact_count if last_res else 0
-    matched_fuzzy = last_res.matched_fuzzy_count if last_res else 0
+    """Render unboxed inline telemetry strip only when reconciliation results exist."""
+    if not last_res:
+        return ft.Container(height=0)
+    matched = last_res.matched_exact_count + last_res.matched_fuzzy_count
     discrepancies = (
-        (last_res.amount_diff_count + last_res.only_in_a_count + last_res.only_in_b_count)
-        if last_res
-        else 0
+        last_res.amount_diff_count + last_res.only_in_a_count + last_res.only_in_b_count
     )
-    total_a = f"{last_res.total_amount_a:,.2f} ₽" if last_res else "—"
-    total_b = f"{last_res.total_amount_b:,.2f} ₽" if last_res else "—"
-
-    return ft.Row(
-        controls=[
-            inline_metric("Сумма Файл А", total_a, icon=ft.Icons.INPUT, color=AppTheme.PRIMARY, dark_mode=dark_mode),
-            inline_metric("Сумма Файл Б", total_b, icon=ft.Icons.OUTPUT, color=AppTheme.SUCCESS, dark_mode=dark_mode),
-            inline_metric("Совпало", matched_exact + matched_fuzzy, icon=ft.Icons.DONE_ALL, color=AppTheme.SUCCESS, dark_mode=dark_mode),
-            inline_metric(
-                "Расхождений",
-                discrepancies,
-                icon=ft.Icons.WARNING_AMBER,
-                color=AppTheme.ERROR if discrepancies > 0 else AppTheme.muted(dark_mode),
-                dark_mode=dark_mode,
-            ),
+    return metric_strip(
+        [
+            ("Сумма А", f"{last_res.total_amount_a:,.2f} ₽", AppTheme.PRIMARY),
+            ("Сумма Б", f"{last_res.total_amount_b:,.2f} ₽", AppTheme.SUCCESS),
+            ("Совпало", matched, AppTheme.SUCCESS),
+            ("Расхождений", discrepancies, AppTheme.ERROR if discrepancies > 0 else AppTheme.SUCCESS),
         ],
-        spacing=10,
-        wrap=True,
+        dark_mode=dark_mode,
     )
 
 
@@ -338,6 +327,7 @@ def build_results_preview_card(
                 table_host,
             ],
             spacing=8,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
         title="Предпросмотр результатов сверки",
         subtitle="Показаны первые 25 строк. Полный отчет сохранен в папку output/",

@@ -9,7 +9,7 @@ from ui.bridge import BackendBridge
 from ui.components.primitives import (
     close_dialog,
     confirm_dialog,
-    inline_metric,
+    metric_strip,
     page_header,
     primary_button,
 )
@@ -233,6 +233,12 @@ def build_aliases_view(
         font_family=MONO_FONT,
         color=AppTheme.muted(state.dark_mode),
     )
+    header_meta_host = ft.Container(
+        content=metric_strip(
+            [("Связок", len(aliases_list), AppTheme.PRIMARY)],
+            dark_mode=state.dark_mode,
+        )
+    )
     table_container = ft.Container()
 
     def _render_rows() -> list[ft.DataRow]:
@@ -277,7 +283,12 @@ def build_aliases_view(
     def _refresh_table() -> None:
         nonlocal aliases_list
         q = search_query[0]
-        aliases_list = bridge.search_aliases(q) if q.strip() else bridge.get_all_aliases()
+        all_aliases = bridge.get_all_aliases()
+        aliases_list = bridge.search_aliases(q) if q.strip() else all_aliases
+        header_meta_host.content = metric_strip(
+            [("Связок", len(all_aliases), AppTheme.PRIMARY)],
+            dark_mode=state.dark_mode,
+        )
         _update_table_control()
         page.update()
 
@@ -310,20 +321,12 @@ def build_aliases_view(
                 table_container,
             ],
             spacing=10,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
         title="Справочник соответствий контрагентов",
         icon=cast(str, ft.Icons.FORMAT_LIST_BULLETED),
         subtitle="Активные связки для автоматического сопоставления при сверке",
         dark_mode=state.dark_mode,
-    )
-
-    metrics_strip = ft.Row(
-        controls=[
-            inline_metric("Всего синонимов", len(aliases_list), icon=ft.Icons.LINK, dark_mode=state.dark_mode),
-            inline_metric("Режим автосверки", "Fuzzy + Алиасы", icon=ft.Icons.CHECK_CIRCLE_OUTLINE, color=AppTheme.SUCCESS, dark_mode=state.dark_mode),
-        ],
-        spacing=10,
-        wrap=True,
     )
 
     return ft.Column(
@@ -332,12 +335,12 @@ def build_aliases_view(
                 "Справочник синонимов",
                 "Соответствия названий контрагентов между мастер-отчетом и банковскими выписками",
                 dark_mode=state.dark_mode,
+                meta=header_meta_host,
             ),
-            metrics_strip,
             add_card,
             list_card,
         ],
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )

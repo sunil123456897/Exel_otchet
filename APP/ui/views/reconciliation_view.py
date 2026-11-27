@@ -9,7 +9,7 @@ import flet as ft
 
 from ui.bridge import BackendBridge
 from ui.components.picker_helpers import get_or_create_file_pickers
-from ui.components.primitives import page_header, primary_button, secondary_button
+from ui.components.primitives import list_row_item, page_header, primary_button, secondary_button
 from ui.state import AppState
 from ui.theme import MONO_FONT, AppTheme, card_container, status_badge
 from ui.views.reconciliation_components import (
@@ -69,13 +69,14 @@ def _execute_reconciliation(
 def _build_file_picker_row(
     title: str,
     icon: Any,
-    icon_color: Any,
     text_control: ft.Control,
     badge_host: ft.Container,
     path_val: list[Path],
     bridge: BackendBridge,
     on_pick: Callable[[], object],
     dark_mode: bool,
+    *,
+    is_last: bool = False,
 ) -> ft.Control:
     exists = path_val[0].exists() if hasattr(path_val[0], "exists") else False
     badge_host.content = status_badge(
@@ -83,15 +84,10 @@ def _build_file_picker_row(
         "success" if exists else "warning",
         dark_mode=dark_mode,
     )
-    return ft.Container(
-        content=ft.Row(
+    return list_row_item(
+        ft.Row(
             controls=[
-                ft.Container(
-                    content=ft.Icon(icon, color=icon_color, size=16),
-                    padding=ft.Padding.all(6),
-                    border_radius=6,
-                    bgcolor=ft.Colors.with_opacity(0.10, icon_color),
-                ),
+                ft.Icon(icon, color=AppTheme.muted(dark_mode), size=16),
                 ft.Column(
                     controls=[
                         ft.Row(
@@ -100,6 +96,7 @@ def _build_file_picker_row(
                                 badge_host,
                             ],
                             spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
                         text_control,
                     ],
@@ -111,20 +108,23 @@ def _build_file_picker_row(
                         ft.IconButton(
                             icon=ft.Icons.FOLDER_OPEN,
                             icon_size=16,
+                            icon_color=AppTheme.muted(dark_mode),
                             tooltip="Показать в проводнике",
                             on_click=lambda _e: bridge.open_folder(path_val[0]),
                         ),
                         secondary_button("Выбрать", lambda _e: on_pick(), icon=ft.Icons.FILE_OPEN),
                     ],
                     spacing=6,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=12,
         ),
-        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-        border_radius=6,
-        bgcolor=AppTheme.surface_alt(dark_mode) if dark_mode else AppTheme.LIGHT_SURFACE_VARIANT,
-        border=ft.Border.all(1, AppTheme.border(dark_mode)),
+        dark_mode=dark_mode,
+        is_last=is_last,
+        padding_v=10,
     )
 
 
@@ -295,7 +295,6 @@ def _build_file_picker_card(
     master_row = _build_file_picker_row(
         title="Мастер-отчет (Сводный / кураторы)",
         icon=ft.Icons.TABLE_CHART,
-        icon_color=AppTheme.PRIMARY,
         text_control=master_text,
         badge_host=master_badge_host,
         path_val=master_path_val,
@@ -320,7 +319,6 @@ def _build_file_picker_card(
     rsch_row = _build_file_picker_row(
         title="Отчет РСЧ (Банковские выписки)",
         icon=ft.Icons.ACCOUNT_BALANCE,
-        icon_color=AppTheme.SECONDARY,
         text_control=rsch_text,
         badge_host=rsch_badge_host,
         path_val=rsch_path_val,
@@ -340,6 +338,7 @@ def _build_file_picker_card(
         if hasattr(page, "run_task")
         else None,
         dark_mode=state.dark_mode,
+        is_last=True,
     )
 
     date_action_row = _build_date_action_row(
@@ -354,11 +353,10 @@ def _build_file_picker_card(
     return card_container(
         content=ft.Column(
             controls=[suggestions_row, master_row, rsch_row, date_action_row],
-            spacing=10,
+            spacing=8,
         ),
-        title="Параметры сопоставления отчетов",
-        icon=cast(str, ft.Icons.DIFFERENCE),
-        subtitle="Сравнение сумм, исполнителей и заказчиков между мастер-отчетом и выписками РСЧ",
+        title="Источники и запуск сверки",
+        icon=cast(str, ft.Icons.DIFFERENCE_OUTLINED),
         dark_mode=state.dark_mode,
     )
 
@@ -432,13 +430,13 @@ def build_reconciliation_view(
                 "Сверка отчетов",
                 "Сопоставление мастер-отчета кураторов и банковских выписок РСЧ",
                 dark_mode=state.dark_mode,
+                meta=kpi_host,
             ),
-            kpi_host,
             setup_card,
             ref_card,
             *results_controls,
         ],
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )

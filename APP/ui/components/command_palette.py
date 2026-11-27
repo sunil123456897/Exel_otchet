@@ -150,8 +150,7 @@ def show_command_palette(
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 padding=ft.Padding.symmetric(horizontal=10, vertical=8),
-                border_radius=6,
-                border=ft.Border.all(1, AppTheme.border(state.dark_mode)),
+                border=ft.Border.only(bottom=ft.BorderSide(1, AppTheme.divider(state.dark_mode))),
                 bgcolor=AppTheme.surface(state.dark_mode),
                 on_click=_make_click(item),
             )

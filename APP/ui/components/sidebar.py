@@ -82,12 +82,12 @@ def build_sidebar(
         destinations=destinations,
         on_change=lambda e: on_nav_change(e.control.selected_index),
         bgcolor=AppTheme.rail_bg(state.dark_mode),
-        indicator_color=ft.Colors.with_opacity(0.14, AppTheme.PRIMARY),
+        indicator_color=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
         indicator_shape=ft.RoundedRectangleBorder(radius=6),
         selected_label_text_style=ft.TextStyle(
-            color=AppTheme.PRIMARY, weight=ft.FontWeight.W_600, size=13
+            color=AppTheme.text(state.dark_mode), weight=ft.FontWeight.W_600, size=13
         ),
         unselected_label_text_style=ft.TextStyle(
-            color=AppTheme.text(state.dark_mode), size=13
+            color=AppTheme.muted(state.dark_mode), size=13
         ),
     )

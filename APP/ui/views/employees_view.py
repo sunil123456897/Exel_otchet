@@ -11,7 +11,8 @@ from ui.components.picker_helpers import get_or_create_file_pickers
 from ui.components.primitives import (
     confirm_dialog,
     empty_state,
-    inline_metric,
+    list_row_item,
+    metric_strip,
     page_header,
     primary_button,
     secondary_button,
@@ -38,6 +39,9 @@ def _build_emp_card(
     page: ft.Page,
     file_picker: Any,
     on_refresh: Callable[[], None],
+    *,
+    alt: bool = False,
+    is_last: bool = False,
 ) -> ft.Control:
     file_list_items: list[ft.Control] = []
     for f in files:
@@ -45,10 +49,14 @@ def _build_emp_card(
         file_list_items.append(
             ft.Row(
                 controls=[
-                    ft.Icon(ft.Icons.INSERT_DRIVE_FILE_OUTLINED, size=13, color=AppTheme.PRIMARY),
+                    ft.Icon(
+                        ft.Icons.INSERT_DRIVE_FILE_OUTLINED,
+                        size=13,
+                        color=AppTheme.muted(state.dark_mode),
+                    ),
                     ft.Text(
                         p_str,
-                        size=11,
+                        size=12,
                         font_family=MONO_FONT,
                         color=AppTheme.muted(state.dark_mode),
                         selectable=True,
@@ -59,12 +67,14 @@ def _build_emp_card(
                     ft.IconButton(
                         icon=ft.Icons.FOLDER_OPEN,
                         icon_size=15,
+                        icon_color=AppTheme.muted(state.dark_mode),
                         tooltip="Показать файл в проводнике",
                         on_click=lambda _e, path=p_str: bridge.open_folder(path),
                     ),
                 ],
                 spacing=6,
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         )
 
@@ -104,22 +114,18 @@ def _build_emp_card(
             _confirm_del,
         )
 
-    return ft.Container(
-        content=ft.Column(
+    return list_row_item(
+        ft.Column(
             controls=[
                 ft.Row(
                     controls=[
                         ft.Row(
                             controls=[
-                                ft.Container(
-                                    content=ft.Icon(ft.Icons.PERSON, color=AppTheme.PRIMARY, size=15),
-                                    padding=ft.Padding.all(5),
-                                    border_radius=5,
-                                    bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
-                                ),
+                                ft.Icon(ft.Icons.PERSON_OUTLINE, color=AppTheme.muted(state.dark_mode), size=16),
                                 ft.Text(emp_name, size=13, weight=ft.FontWeight.W_600, color=AppTheme.text(state.dark_mode)),
                             ],
                             spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
                         ft.Row(
                             controls=[
@@ -140,31 +146,31 @@ def _build_emp_card(
                                 ),
                             ],
                             spacing=2,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.Divider(height=1, color=AppTheme.divider(state.dark_mode)),
                 ft.Column(
                     controls=file_list_items
                     if file_list_items
                     else [
                         ft.Text(
-                            "Файлы отчетов не привязаны (поиск по имени в папках кураторов)",
-                            size=11,
+                            "Файлы не привязаны — автопоиск по имени в папках кураторов",
+                            size=12,
                             color=AppTheme.muted(state.dark_mode),
-                            italic=True,
                         )
                     ],
-                    spacing=4,
+                    spacing=2,
                 ),
             ],
-            spacing=6,
+            spacing=4,
         ),
-        padding=ft.Padding.all(10),
-        border_radius=8,
-        bgcolor=AppTheme.surface_alt(state.dark_mode) if state.dark_mode else AppTheme.LIGHT_SURFACE_VARIANT,
-        border=ft.Border.all(1, AppTheme.border(state.dark_mode)),
+        dark_mode=state.dark_mode,
+        alt=alt,
+        is_last=is_last,
+        padding_v=8,
     )
 
 
@@ -323,12 +329,23 @@ def build_employees_view(
             ]
 
         return [
-            _build_emp_card(emp_name, files, has_files, state, bridge, page, emp_file_picker, _update_view)
-            for emp_name, files, has_files in filtered
+            _build_emp_card(
+                emp_name,
+                files,
+                has_files,
+                state,
+                bridge,
+                page,
+                emp_file_picker,
+                _update_view,
+                alt=idx % 2 == 1,
+                is_last=idx == len(filtered) - 1,
+            )
+            for idx, (emp_name, files, has_files) in enumerate(filtered)
         ]
 
     def _update_view() -> None:
-        list_container.content = ft.ListView(controls=_render_cards(), spacing=6, expand=True)
+        list_container.content = ft.ListView(controls=_render_cards(), spacing=0, expand=True)
         page.update()
 
     def _reset_filters() -> None:
@@ -374,7 +391,7 @@ def build_employees_view(
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-    list_container.content = ft.ListView(controls=_render_cards(), spacing=6, expand=True)
+    list_container.content = ft.ListView(controls=_render_cards(), spacing=0, expand=True)
     add_employee_card = _build_add_employee_card(state, bridge, page, emp_file_picker, _update_view)
 
     emp_list_card = card_container(
@@ -387,7 +404,7 @@ def build_employees_view(
             spacing=8,
         ),
         title="Список сотрудников и привязанных отчетов",
-        icon=cast(str, ft.Icons.GROUP),
+        icon=cast(str, ft.Icons.GROUP_OUTLINED),
         dark_mode=state.dark_mode,
     )
 
@@ -396,20 +413,13 @@ def build_employees_view(
     total_files_count = sum(len(f) for f in emp_values)
     missing_total = sum(1 for f in emp_values if len(f) == 0)
 
-    metrics_strip = ft.Row(
-        controls=[
-            inline_metric("Сотрудников", total_emp, icon=ft.Icons.PEOPLE_ALT, dark_mode=state.dark_mode),
-            inline_metric("Привязано отчетов", total_files_count, icon=ft.Icons.ATTACH_FILE, color=AppTheme.SUCCESS, dark_mode=state.dark_mode),
-            inline_metric(
-                "Без отчетов",
-                missing_total,
-                icon=ft.Icons.WARNING_AMBER_OUTLINED,
-                color=AppTheme.WARNING if missing_total else AppTheme.SUCCESS,
-                dark_mode=state.dark_mode,
-            ),
+    header_meta = metric_strip(
+        [
+            ("Сотрудников", total_emp, None),
+            ("Отчетов", total_files_count, AppTheme.SUCCESS),
+            ("Без отчетов", missing_total, AppTheme.WARNING if missing_total else AppTheme.SUCCESS),
         ],
-        spacing=10,
-        wrap=True,
+        dark_mode=state.dark_mode,
     )
 
     return ft.Column(
@@ -418,12 +428,12 @@ def build_employees_view(
                 "Сотрудники и привязки",
                 "Управление списком сотрудников и путями к файлам отчетов",
                 dark_mode=state.dark_mode,
+                meta=header_meta,
             ),
-            metrics_strip,
             add_employee_card,
             emp_list_card,
         ],
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )

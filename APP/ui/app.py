@@ -99,6 +99,18 @@ def _is_rail_extended(page: ft.Page, event: object = None) -> bool:
     return float(effective_w) >= 980
 
 
+def _with_scrollbar_gutter(view: ft.Control) -> ft.Control:
+    """Keep the vertical scrollbar in a dedicated 14px right gutter clear of card borders."""
+    if isinstance(view, ft.Column) and view.scroll is not None:
+        inner = ft.Column(
+            controls=list(view.controls),
+            spacing=view.spacing,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        view.controls = [ft.Container(content=inner, padding=ft.Padding.only(right=14))]
+    return view
+
+
 def main(page: ft.Page) -> None:
     """Main Flet application layout and event loop."""
     _setup_page(page)
@@ -129,7 +141,10 @@ def main(page: ft.Page) -> None:
     if integrity_warn:
         state.show_toast(f"Предупреждение БД: {integrity_warn}", "warning")
 
-    content_area = ft.Container(padding=ft.Padding.symmetric(horizontal=20, vertical=16), expand=True)
+    content_area = ft.Container(
+        padding=ft.Padding.only(left=28, right=14, top=20, bottom=20),
+        expand=True,
+    )
     header_container = ft.Container()
     sidebar_container = ft.Container()
     divider_bar = ft.VerticalDivider(width=1, color=AppTheme.divider(state.dark_mode))
@@ -170,7 +185,9 @@ def main(page: ft.Page) -> None:
             sidebar_container.content = build_sidebar(
                 state, _on_nav_change, extended=_is_rail_extended(page)
             )
-            content_area.content = render_view_for_index(state.active_nav_index, state, bridge, page)
+            content_area.content = _with_scrollbar_gutter(
+                render_view_for_index(state.active_nav_index, state, bridge, page)
+            )
             status_bar_container.content = build_status_bar(
                 state,
                 on_cancel=bridge.request_cancel,

@@ -73,6 +73,8 @@ def filter_financial_rows(
 def build_paginated_grid_controls(
     state: PaginationState,
     on_page_change: Callable[[int], None],
+    *,
+    dark_mode: bool = False,
 ) -> ft.Control:
     """Build the compact pagination footer with page buttons and stats."""
     return ft.Container(
@@ -81,7 +83,7 @@ def build_paginated_grid_controls(
                 ft.Text(
                     f"Записи {state.offset + 1}–{min(state.total_items, state.offset + state.page_size)} из {state.total_items}",
                     size=12,
-                    color=AppTheme.TEXT_MUTED,
+                    color=AppTheme.muted(dark_mode),
                 ),
                 ft.Row(
                     controls=[
@@ -103,6 +105,7 @@ def build_paginated_grid_controls(
                             f"Стр. {state.current_page} из {state.total_pages}",
                             size=12,
                             weight=ft.FontWeight.W_500,
+                            color=AppTheme.text(dark_mode),
                         ),
                         ft.IconButton(
                             icon=ft.Icons.CHEVRON_RIGHT,
@@ -127,5 +130,5 @@ def build_paginated_grid_controls(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-        border=ft.Border(top=ft.BorderSide(1, ft.Colors.with_opacity(0.08, AppTheme.BORDER))),
+        border=ft.Border.only(top=ft.BorderSide(1, AppTheme.divider(dark_mode))),
     )

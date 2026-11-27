@@ -6,7 +6,7 @@ from typing import Callable, Optional
 import flet as ft
 from ui.components.sidebar import NAV_SECTIONS
 from ui.state import AppState
-from ui.theme import AppTheme, hotkey_badge
+from ui.theme import MONO_FONT, AppTheme, hotkey_badge
 
 
 def _build_drive_chip(drive: str, is_online: bool, dark_mode: bool) -> ft.Container:
@@ -15,25 +15,24 @@ def _build_drive_chip(drive: str, is_online: bool, dark_mode: bool) -> ft.Contai
         content=ft.Row(
             controls=[
                 ft.Container(
-                    width=7,
-                    height=7,
-                    border_radius=4,
+                    width=6,
+                    height=6,
+                    border_radius=3,
                     bgcolor=dot_color,
                 ),
                 ft.Text(
                     f"{drive}:",
-                    size=11,
-                    weight=ft.FontWeight.W_600,
-                    color=AppTheme.SUCCESS if is_online else AppTheme.muted(dark_mode),
+                    size=12,
+                    font_family=MONO_FONT,
+                    weight=ft.FontWeight.W_600 if is_online else ft.FontWeight.W_400,
+                    color=AppTheme.text(dark_mode) if is_online else AppTheme.muted(dark_mode),
                 ),
             ],
             spacing=5,
             tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-        border_radius=6,
-        bgcolor=ft.Colors.with_opacity(0.08, dot_color),
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.16, dot_color)),
+        padding=ft.Padding.symmetric(horizontal=4, vertical=2),
         tooltip=f"Сетевой диск {drive}: {'Доступен' if is_online else 'Не подключен'}",
     )
 
@@ -133,18 +132,23 @@ def build_header(
 
     brand_controls: list[ft.Control] = [
         ft.Container(
-            content=ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET, size=16, color=ft.Colors.WHITE),
-            padding=ft.Padding.all(6),
-            border_radius=6,
+            content=ft.Icon(ft.Icons.GRID_VIEW_ROUNDED, size=15, color=ft.Colors.WHITE),
+            padding=ft.Padding.all(5),
+            border_radius=5,
             bgcolor=AppTheme.PRIMARY,
         ),
         ft.Text("Master-Report", size=15, weight=ft.FontWeight.BOLD, color=AppTheme.text(state.dark_mode)),
-        hotkey_badge(f"v{version}"),
+        ft.Text(
+            f"v{version}",
+            size=11,
+            font_family=MONO_FONT,
+            color=AppTheme.muted(state.dark_mode),
+        ),
     ]
     if section_name:
         brand_controls.extend(
             [
-                ft.Container(width=1, height=16, bgcolor=AppTheme.divider(state.dark_mode)),
+                ft.Text("/", size=13, color=AppTheme.input_border(state.dark_mode)),
                 ft.Text(section_name, size=13, weight=ft.FontWeight.W_500, color=AppTheme.muted(state.dark_mode)),
             ]
         )
@@ -159,14 +163,14 @@ def build_header(
                 ),
                 ft.Row(
                     controls=right_controls,
-                    spacing=8,
+                    spacing=10,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.Padding.symmetric(horizontal=16, vertical=8),
+        padding=ft.Padding.symmetric(horizontal=20, vertical=9),
         bgcolor=AppTheme.surface(state.dark_mode),
         border=ft.Border.only(bottom=ft.BorderSide(1, AppTheme.divider(state.dark_mode))),
     )

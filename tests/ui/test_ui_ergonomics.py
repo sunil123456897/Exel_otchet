@@ -12,10 +12,13 @@ import flet as ft
 
 from ui.app import _is_rail_extended
 from ui.components.command_palette import build_command_items, show_command_palette
-from ui.components.paginated_grid import PaginationState
+from ui.components.header import build_header
+from ui.components.paginated_grid import PaginationState, build_paginated_grid_controls
+from ui.components.primitives import list_row_item, metric_strip
+from ui.components.status_bar import build_status_bar
 from ui.shortcuts import trigger_active_tab_action
 from ui.state import AppState
-from ui.theme import AppTheme, hotkey_badge
+from ui.theme import AppTheme, card_container, hotkey_badge
 from ui.views.aliases_view import build_aliases_view
 from ui.views.consolidation_view import build_consolidation_view
 from ui.views.diagnostics_view import _filter_log_lines, build_diagnostics_view
@@ -311,7 +314,7 @@ def test_reconciliation_results_chips_search_and_pagination() -> None:
 
     chips = [c for c in _walk_controls(results_card) if isinstance(c, ft.Chip)]
     unmapped_chip = next(
-        c for c in chips if isinstance(c.label, ft.Text) and c.label.value == "Не сопоставлено"
+        c for c in chips if isinstance(c.label, ft.Text) and c.label.value == "Не сопоставлено (1)"
     )
     assert unmapped_chip.on_click is None
     assert unmapped_chip.on_select is not None
@@ -322,7 +325,7 @@ def test_reconciliation_results_chips_search_and_pagination() -> None:
 
     # Verify search narrowing in-place updates state and table
     search_box = next(c for c in _walk_controls(results_card) if isinstance(c, ft.TextField))
-    all_chip = next(c for c in chips if isinstance(c.label, ft.Text) and c.label.value == "Все")
+    all_chip = next(c for c in chips if isinstance(c.label, ft.Text) and c.label.value == "Все (30)")
     assert all_chip.on_click is None
     assert all_chip.on_select is not None
     cast(Any, all_chip.on_select)(None)
@@ -516,3 +519,126 @@ def test_reconciliation_use_latest_syncs_badges_and_kpi_and_mapper_preset_update
     assert state.universal_tolerance == "1.00"
     assert state.universal_map_amount_a == "К перечислению"
     assert state.universal_map_amount_b == "Итого"
+
+
+def test_antislop_graphite_and_archival_stone_design_invariants() -> None:
+    """Guard against regression into generic blue-slate AI dashboard tropes."""
+    assert AppTheme.DARK_BG == "#111214"
+    assert AppTheme.DARK_SURFACE == "#181a1e"
+    assert AppTheme.LIGHT_BG == "#f6f5f1"
+    assert AppTheme.LIGHT_SURFACE == "#fcfbf9"
+
+    # card_container header must not wrap icons inside decorative tinted square boxes
+    card = card_container(
+        content=ft.Text("Body"),
+        title="Title",
+        icon=cast(str, ft.Icons.STORAGE),
+        dark_mode=True,
+    )
+    col = cast(ft.Column, card.content)
+    header_row = cast(ft.Row, col.controls[0])
+    title_group = cast(ft.Row, header_row.controls[0])
+    assert isinstance(title_group.controls[0], ft.Icon)
+
+    # metric_strip renders unboxed typographic hairline-separated readouts
+    strip = metric_strip([("Сотрудников", 12, None), ("Готово", 10, AppTheme.SUCCESS)], dark_mode=True)
+    bordered_boxes = [c for c in _walk_controls(strip) if isinstance(c, ft.Container) and c.border is not None]
+    assert bordered_boxes == []
+
+    # list_row_item uses bottom hairline separator only, cleared on last row
+    mid_row = list_row_item(ft.Text("Row 1"), dark_mode=False, is_last=False)
+    last_row = list_row_item(ft.Text("Row 2"), dark_mode=False, is_last=True)
+    assert mid_row.border is not None
+    assert last_row.border is None
+
+    # Header drive indicators are unboxed (no bordered pill cages around Q:/Z:)
+    state = AppState()
+    state.dark_mode = True
+    state.network_drive_status = {"Q": True, "Z": False}
+    state.last_output_path = Path("Master_Report.xlsx")
+    hdr = build_header(state, on_toggle_theme=lambda: None, version="5.6")
+    q_containers = [
+        c
+        for c in _walk_controls(hdr)
+        if isinstance(c, ft.Container) and "Сетевой диск Q:" in str(c.tooltip or "")
+    ]
+    assert len(q_containers) == 1
+    assert q_containers[0].border is None
+
+    # Status bar Excel trigger is a restrained OutlinedButton, not a competing solid Button
+    bar = build_status_bar(state, on_cancel=lambda: None, on_open_file=lambda _: None)
+    outlined = [c for c in _walk_controls(bar) if isinstance(c, ft.OutlinedButton)]
+    solid_primary = [c for c in _walk_controls(bar) if isinstance(c, ft.Button)]
+    assert any("Открыть в Excel" in str(b.content or "") for b in outlined)
+    assert solid_primary == []
+
+
+def test_auditor_flutter_safety_contrast_design_parity_and_live_alias_counter() -> None:
+    """Lock in zero non-uniform border_radius, zero negative padding, AA pager, DESIGN.md parity, live alias count."""
+    state = AppState()
+    state.dark_mode = True
+    page: Any = _ErgonomicsMockPage()
+    bridge: Any = _StubErgonomicsBridge(state)
+
+    # 1. Command palette rows must not combine border_radius with non-uniform Border.only
+    dlg = show_command_palette(page, state, bridge, lambda _: None, lambda: None, lambda: None)
+    rows = cast(ft.ListView, cast(ft.Column, dlg.content).controls[2]).controls
+    first_row = cast(ft.Container, rows[0])
+    assert first_row.border_radius is None
+    assert first_row.border is not None
+
+    # 2. card_container with subtitle must never emit negative EdgeInsets padding
+    sub_card = card_container(ft.Text("Body"), title="Title", subtitle="Sub", dark_mode=True)
+    for node in _walk_controls(sub_card):
+        pad = getattr(node, "padding", None)
+        if isinstance(pad, ft.Padding):
+            assert pad.top >= 0 and pad.bottom >= 0 and pad.left >= 0 and pad.right >= 0
+
+    # 3. DESIGN.md documents exact AppTheme hex constants (zero stale values)
+    doc = Path("DESIGN.md").read_text(encoding="utf-8").lower()
+    for val in (
+        AppTheme.LIGHT_BG,
+        AppTheme.LIGHT_RAIL,
+        AppTheme.LIGHT_SURFACE,
+        AppTheme.LIGHT_BORDER,
+        AppTheme.LIGHT_DIVIDER,
+        AppTheme.DARK_BG,
+        AppTheme.DARK_RAIL,
+        AppTheme.DARK_SURFACE,
+        AppTheme.DARK_BORDER,
+        AppTheme.DARK_DIVIDER,
+        AppTheme.SUCCESS_BG,
+        AppTheme.SUCCESS_DARK_BG,
+        AppTheme.SUCCESS_DARK_FG,
+        AppTheme.WARNING_BG,
+        AppTheme.WARNING_DARK_BG,
+        AppTheme.WARNING_DARK_FG,
+        AppTheme.ERROR_BG,
+        AppTheme.ERROR_DARK_BG,
+        AppTheme.ERROR_DARK_FG,
+        AppTheme.INFO_BG,
+    ):
+        assert val.lower() in doc, f"DESIGN.md missing {val}"
+
+    # 4. Paginated grid footer respects dark_mode AA contrast
+    pager_dark = cast(
+        ft.Container,
+        build_paginated_grid_controls(PaginationState(total_items=30, page_size=25, current_page=1), lambda _: None, dark_mode=True),
+    )
+    pager_row = cast(ft.Row, pager_dark.content)
+    assert cast(ft.Text, pager_row.controls[0]).color == AppTheme.muted(True)
+
+    # 5. Aliases header metric_strip updates immediately on delete
+    alias_view = cast(ft.Column, build_aliases_view(state, bridge, page))
+    del_btn = next(
+        c
+        for c in _walk_controls(alias_view)
+        if isinstance(c, ft.IconButton) and c.tooltip == "Удалить синоним"
+    )
+    assert del_btn.on_click is not None
+    cast(Any, del_btn.on_click)(None)
+    confirm_btn = cast(ft.Button, page.current_dialog.actions[-1])
+    assert confirm_btn.on_click is not None
+    cast(Any, confirm_btn.on_click)(None)
+    header_vals = [c.value for c in _walk_controls(alias_view.controls[0]) if isinstance(c, ft.Text)]
+    assert "1" in header_vals and "2" not in header_vals

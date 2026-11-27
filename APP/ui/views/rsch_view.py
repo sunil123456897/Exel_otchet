@@ -11,7 +11,8 @@ from ui.bridge import BackendBridge
 from ui.components.picker_helpers import get_or_create_file_pickers
 from ui.components.primitives import (
     empty_state,
-    inline_metric,
+    list_row_item,
+    metric_strip,
     page_header,
     primary_button,
     secondary_button,
@@ -67,23 +68,21 @@ def _build_source_item_row(
     dark_mode: bool,
     bridge: BackendBridge,
     on_remove: Callable[[Path], None],
+    *,
+    alt: bool = False,
+    is_last: bool = False,
 ) -> ft.Control:
-    return ft.Container(
-        content=ft.Row(
+    return list_row_item(
+        ft.Row(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Container(
-                            content=ft.Icon(ft.Icons.TABLE_VIEW, size=15, color=AppTheme.PRIMARY),
-                            padding=ft.Padding.all(6),
-                            border_radius=6,
-                            bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
-                        ),
+                        ft.Icon(ft.Icons.TABLE_VIEW_OUTLINED, size=16, color=AppTheme.muted(dark_mode)),
                         ft.Column(
                             controls=[
-                                ft.Text(src.name, weight=ft.FontWeight.W_600, size=13, color=AppTheme.text(dark_mode)),
+                                ft.Text(src.name, weight=ft.FontWeight.W_500, size=13, color=AppTheme.text(dark_mode)),
                                 ft.Text(
-                                    f"{src.parent}  •  {sz_kb} КБ",
+                                    f"{src.parent}  ·  {sz_kb} КБ",
                                     size=11,
                                     font_family=MONO_FONT,
                                     color=AppTheme.muted(dark_mode),
@@ -97,12 +96,14 @@ def _build_source_item_row(
                     ],
                     spacing=10,
                     expand=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Row(
                     controls=[
                         ft.IconButton(
                             icon=ft.Icons.FOLDER_OPEN,
                             icon_size=16,
+                            icon_color=AppTheme.muted(dark_mode),
                             tooltip="Показать в проводнике",
                             on_click=lambda _e, path=src: bridge.open_folder(path),
                         ),
@@ -118,11 +119,12 @@ def _build_source_item_row(
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-        border_radius=6,
-        bgcolor=AppTheme.surface_alt(dark_mode) if dark_mode else AppTheme.LIGHT_SURFACE_VARIANT,
-        border=ft.Border.all(1, AppTheme.border(dark_mode)),
+        dark_mode=dark_mode,
+        alt=alt,
+        is_last=is_last,
+        padding_v=7,
     )
 
 
@@ -180,42 +182,34 @@ def build_rsch_view(
             state.rsch_sources.remove(target_path)
             state.notify()
 
-    for src in state.rsch_sources:
+    src_count = len(state.rsch_sources)
+    for idx, src in enumerate(state.rsch_sources):
         try:
             sz = src.stat().st_size if src.exists() else 0
         except Exception:
             sz = 0
         total_bytes += sz
         sz_kb = round(sz / 1024, 1)
-        source_items.append(_build_source_item_row(src, sz_kb, state.dark_mode, bridge, _remove_src))
+        source_items.append(
+            _build_source_item_row(
+                src,
+                sz_kb,
+                state.dark_mode,
+                bridge,
+                _remove_src,
+                alt=idx % 2 == 1,
+                is_last=idx == src_count - 1,
+            )
+        )
 
     total_mb = round(total_bytes / (1024 * 1024), 2)
 
-    metrics_strip = ft.Row(
-        controls=[
-            inline_metric(
-                "Источников",
-                len(state.rsch_sources),
-                icon=ft.Icons.FOLDER_SPECIAL_OUTLINED,
-                dark_mode=state.dark_mode,
-            ),
-            inline_metric(
-                "Объем данных",
-                f"{total_mb} МБ ({round(total_bytes / 1024)} КБ)",
-                icon=ft.Icons.DATA_OBJECT_OUTLINED,
-                color=AppTheme.INFO,
-                dark_mode=state.dark_mode,
-            ),
-            inline_metric(
-                "Целевая дата",
-                state.target_date.strftime("%d.%m.%Y"),
-                icon=ft.Icons.CALENDAR_MONTH_OUTLINED,
-                color=AppTheme.SUCCESS,
-                dark_mode=state.dark_mode,
-            ),
+    header_meta = metric_strip(
+        [
+            ("Источников", src_count, AppTheme.PRIMARY if src_count else None),
+            ("Объем", f"{total_mb} МБ", None),
         ],
-        spacing=10,
-        wrap=True,
+        dark_mode=state.dark_mode,
     )
 
     action_row = ft.Row(
@@ -288,7 +282,7 @@ def build_rsch_view(
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
-                ft.Container(content=ft.ListView(controls=source_items, spacing=5, expand=True), height=300),
+                ft.Container(content=ft.ListView(controls=source_items, spacing=0, expand=True), height=300),
             ],
             spacing=8,
         )
@@ -300,11 +294,10 @@ def build_rsch_view(
                 ft.Divider(height=1, color=AppTheme.divider(state.dark_mode)),
                 file_list_content,
             ],
-            spacing=10,
+            spacing=12,
         ),
-        title="Параметры и источники отчета РСЧ",
-        icon=ft.Icons.ACCOUNT_BALANCE,
-        subtitle="Сбор данных по расчетным счетам из выписок банков и реестров",
+        title="Параметры и источники",
+        icon=ft.Icons.ACCOUNT_BALANCE_OUTLINED,
         dark_mode=state.dark_mode,
     )
 
@@ -314,11 +307,11 @@ def build_rsch_view(
                 "Выписки РСЧ",
                 "Сбор и нормализация банковских выписок в единый реестр",
                 dark_mode=state.dark_mode,
+                meta=header_meta,
             ),
-            metrics_strip,
             sources_card,
         ],
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )

@@ -29,26 +29,28 @@ def _build_db_badge(state: AppState) -> ft.Container:
     return ft.Container(
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.STORAGE, size=12, color=color),
+                ft.Container(width=6, height=6, border_radius=3, bgcolor=color),
                 ft.Text(
                     "SQLite WAL" if db_healthy else "SQLite Ошибка",
-                    size=10,
-                    weight=ft.FontWeight.BOLD,
-                    color=color,
+                    size=11,
+                    font_family=MONO_FONT,
+                    color=AppTheme.muted(state.dark_mode) if db_healthy else AppTheme.ERROR,
                 ),
             ],
-            spacing=4,
+            spacing=6,
             tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.Padding.symmetric(horizontal=7, vertical=3),
-        border_radius=4,
-        bgcolor=ft.Colors.with_opacity(0.08, color),
+        padding=ft.Padding.symmetric(horizontal=2, vertical=2),
         tooltip=db_msg,
     )
 
 
 def _build_left_status_controls(state: AppState) -> list[ft.Control]:
-    left_controls: list[ft.Control] = [_build_db_badge(state)]
+    left_controls: list[ft.Control] = [
+        _build_db_badge(state),
+        ft.Container(width=1, height=14, bgcolor=AppTheme.divider(state.dark_mode)),
+    ]
     if state.is_busy:
         pct = round(max(0.0, min(1.0, float(state.progress_value))) * 100)
         elapsed_label = _format_elapsed(getattr(state, "elapsed_seconds", 0.0))
@@ -134,32 +136,33 @@ def _build_right_action_controls(
         else Path(str(state.last_output_path))
     )
     controls: list[ft.Control] = [
-        ft.Container(
-            content=ft.Row(
-                controls=[
-                    ft.Icon(ft.Icons.DESCRIPTION_OUTLINED, size=14, color=AppTheme.PRIMARY),
-                    ft.Text(
-                        p.name,
-                        size=11,
-                        weight=ft.FontWeight.BOLD,
-                        font_family=MONO_FONT,
-                        color=AppTheme.text(state.dark_mode),
-                    ),
-                ],
-                spacing=5,
-                tight=True,
-            ),
-            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-            border_radius=4,
-            bgcolor=ft.Colors.with_opacity(0.08, AppTheme.PRIMARY),
+        ft.Row(
+            controls=[
+                ft.Icon(
+                    ft.Icons.DESCRIPTION_OUTLINED,
+                    size=14,
+                    color=AppTheme.muted(state.dark_mode),
+                ),
+                ft.Text(
+                    p.name,
+                    size=12,
+                    weight=ft.FontWeight.W_500,
+                    font_family=MONO_FONT,
+                    color=AppTheme.text(state.dark_mode),
+                ),
+            ],
+            spacing=6,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        ft.Button(
+        ft.OutlinedButton(
             content="Открыть в Excel",
             icon=ft.Icons.LAUNCH,
+            icon_color=AppTheme.SUCCESS,
             style=ft.ButtonStyle(
-                color=ft.Colors.WHITE,
-                bgcolor=AppTheme.SUCCESS,
-                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                color=AppTheme.text(state.dark_mode),
+                side=ft.BorderSide(1, AppTheme.input_border(state.dark_mode)),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=7),
                 shape=ft.RoundedRectangleBorder(radius=6),
             ),
             on_click=lambda _e, path=p: on_open_file(path),
@@ -169,8 +172,9 @@ def _build_right_action_controls(
         controls.append(
             ft.IconButton(
                 icon=ft.Icons.FOLDER_OPEN,
+                icon_color=AppTheme.muted(state.dark_mode),
                 tooltip="Показать в проводнике",
-                icon_size=18,
+                icon_size=17,
                 on_click=lambda _e, path=p: on_open_folder(path),
             )
         )

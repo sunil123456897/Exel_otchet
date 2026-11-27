@@ -8,7 +8,13 @@ from typing import Any, Callable, Mapping, cast
 import flet as ft
 
 from ui.bridge import BackendBridge
-from ui.components.primitives import empty_state, inline_metric, page_header, primary_button
+from ui.components.primitives import (
+    empty_state,
+    list_row_item,
+    metric_strip,
+    page_header,
+    primary_button,
+)
 from ui.state import AppState
 from ui.theme import MONO_FONT, AppTheme, card_container, status_badge
 
@@ -159,23 +165,13 @@ def _build_emp_table(
                 color=row_bg,
                 cells=[
                     ft.DataCell(
-                        ft.Row(
-                            controls=[
-                                ft.Icon(
-                                    ft.Icons.CHECK_CIRCLE if has_files else ft.Icons.WARNING_AMBER,
-                                    size=14,
-                                    color=AppTheme.SUCCESS if has_files else AppTheme.WARNING,
-                                ),
-                                ft.Text(emp_name, weight=ft.FontWeight.W_500, size=13, color=AppTheme.text(dark_mode)),
-                            ],
-                            spacing=8,
-                        )
+                        ft.Text(emp_name, weight=ft.FontWeight.W_500, size=13, color=AppTheme.text(dark_mode))
                     ),
                     ft.DataCell(
                         ft.Text(
                             str(len(files)),
                             font_family=MONO_FONT,
-                            weight=ft.FontWeight.BOLD,
+                            weight=ft.FontWeight.W_600,
                             size=13,
                             color=AppTheme.text(dark_mode),
                         )
@@ -232,10 +228,11 @@ def _build_sessions_card(state: AppState, bridge: BackendBridge) -> ft.Control |
     if not recent_s:
         return None
     session_rows: list[ft.Control] = []
-    for s in recent_s[:5]:
+    visible_sessions = recent_s[:5]
+    for idx, s in enumerate(visible_sessions):
         is_ok, label, time_str, metric_str, badge_text, out_path = _format_session_entry(s)
         right_controls: list[ft.Control] = [
-            ft.Text(metric_str, size=12, font_family=MONO_FONT, color=AppTheme.text(state.dark_mode)),
+            ft.Text(metric_str, size=12, font_family=MONO_FONT, color=AppTheme.muted(state.dark_mode)),
             status_badge(
                 badge_text,
                 status_type="success" if is_ok else "error",
@@ -245,33 +242,37 @@ def _build_sessions_card(state: AppState, bridge: BackendBridge) -> ft.Control |
         if out_path is not None:
             right_controls.extend(
                 [
-                    ft.IconButton(icon=ft.Icons.LAUNCH, icon_size=15, tooltip="Открыть в Excel", on_click=lambda _e, p=out_path: bridge.open_file(p)),
-                    ft.IconButton(icon=ft.Icons.FOLDER_OPEN, icon_size=15, tooltip="Открыть папку", on_click=lambda _e, p=out_path: bridge.open_folder(p)),
+                    ft.IconButton(icon=ft.Icons.LAUNCH, icon_size=15, icon_color=AppTheme.muted(state.dark_mode), tooltip="Открыть в Excel", on_click=lambda _e, p=out_path: bridge.open_file(p)),
+                    ft.IconButton(icon=ft.Icons.FOLDER_OPEN, icon_size=15, icon_color=AppTheme.muted(state.dark_mode), tooltip="Открыть папку", on_click=lambda _e, p=out_path: bridge.open_folder(p)),
                 ]
             )
 
         session_rows.append(
-            ft.Row(
-                controls=[
-                    ft.Row(
-                        controls=[
-                            ft.Icon(
-                                ft.Icons.CHECK_CIRCLE if is_ok else ft.Icons.ERROR,
-                                size=14,
-                                color=AppTheme.SUCCESS if is_ok else AppTheme.ERROR,
-                            ),
-                            ft.Text(time_str, size=11, font_family=MONO_FONT, color=AppTheme.muted(state.dark_mode)),
-                            ft.Text(label, size=12, weight=ft.FontWeight.W_500, color=AppTheme.text(state.dark_mode)),
-                        ],
-                        spacing=8,
-                    ),
-                    ft.Row(controls=right_controls, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            list_row_item(
+                ft.Row(
+                    controls=[
+                        ft.Row(
+                            controls=[
+                                ft.Container(width=6, height=6, border_radius=3, bgcolor=AppTheme.SUCCESS if is_ok else AppTheme.ERROR),
+                                ft.Text(time_str, size=12, font_family=MONO_FONT, color=AppTheme.muted(state.dark_mode)),
+                                ft.Text(label, size=13, weight=ft.FontWeight.W_500, color=AppTheme.text(state.dark_mode)),
+                            ],
+                            spacing=10,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        ft.Row(controls=right_controls, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                dark_mode=state.dark_mode,
+                alt=idx % 2 == 1,
+                is_last=idx == len(visible_sessions) - 1,
+                padding_v=6,
             )
         )
     return card_container(
-        content=ft.Column(controls=session_rows, spacing=6),
+        content=ft.Column(controls=session_rows, spacing=0),
         title="Недавние сессии и отчёты" if not recent_sessions else "Недавние сессии консолидации",
         icon=ft.Icons.HISTORY,
         dark_mode=state.dark_mode,
@@ -366,35 +367,29 @@ def build_consolidation_view(
         emp_map, state.employee_filter_query, state.filter_missing_files_only
     )
 
-    period_label = (
-        f"{state.start_date.strftime('%d.%m')} — {state.end_date.strftime('%d.%m.%Y')}"
-        if state.period_mode
-        else state.target_date.strftime("%d.%m.%Y")
-    )
-    metrics_strip = ft.Row(
-        controls=[
-            inline_metric("Сотрудников", len(emp_map), icon=ft.Icons.PEOPLE_ALT_OUTLINED, dark_mode=state.dark_mode),
-            inline_metric("С отчетами", f"{present_count} ({total_files} ф.)", icon=ft.Icons.CHECK_CIRCLE_OUTLINE, color=AppTheme.SUCCESS, dark_mode=state.dark_mode),
-            inline_metric("Без файлов", missing_count, icon=ft.Icons.WARNING_AMBER_OUTLINED, color=AppTheme.WARNING if missing_count else AppTheme.SUCCESS, dark_mode=state.dark_mode),
-            inline_metric("Выборка", period_label, icon=ft.Icons.EVENT_AVAILABLE_OUTLINED, color=AppTheme.INFO, dark_mode=state.dark_mode),
+    header_meta = metric_strip(
+        [
+            ("Сотрудников", len(emp_map), None),
+            ("С отчетами", f"{present_count} ({total_files} ф.)", AppTheme.SUCCESS),
+            ("Без файлов", missing_count, AppTheme.WARNING if missing_count else AppTheme.SUCCESS),
         ],
-        spacing=10,
-        wrap=True,
+        dark_mode=state.dark_mode,
     )
 
     header = page_header(
         "Консолидация отчетов",
         "Сводный мастер-отчет по источникам сотрудников и кураторов",
         dark_mode=state.dark_mode,
+        meta=header_meta,
     )
     params_card = _build_params_card(state, bridge, page)
 
-    count_badge = status_badge(
+    count_label = ft.Text(
         f"Показано {len(filtered_emp)} из {len(emp_map)}",
-        status_type="info",
-        dark_mode=state.dark_mode,
+        size=12,
+        font_family=MONO_FONT,
+        color=AppTheme.muted(state.dark_mode),
     )
-    count_label = cast(ft.Text, cast(ft.Row, count_badge.content).controls[1])
     table_host = ft.Container()
 
     search_field = ft.TextField(
@@ -455,9 +450,10 @@ def build_consolidation_view(
             ),
             ft.Row(
                 controls=[
-                    count_badge,
+                    count_label,
                     ft.IconButton(
                         icon=ft.Icons.REFRESH,
+                        icon_color=AppTheme.muted(state.dark_mode),
                         tooltip="Пересканировать файлы (F5)",
                         icon_size=18,
                         on_click=lambda _e: bridge.refresh_network_and_employees(),
@@ -475,18 +471,17 @@ def build_consolidation_view(
         content=ft.Column(controls=[table_toolbar, table_host], spacing=10),
         title="Файлы сотрудников",
         icon=ft.Icons.PEOPLE_OUTLINE,
-        subtitle="Проверьте наличие отчетов перед запуском консолидации",
         dark_mode=state.dark_mode,
     )
 
-    view_content: list[ft.Control] = [header, metrics_strip, params_card, table_card]
+    view_content: list[ft.Control] = [header, params_card, table_card]
     sessions_card = _build_sessions_card(state, bridge)
     if sessions_card:
         view_content.append(sessions_card)
 
     return ft.Column(
         controls=view_content,
-        spacing=12,
+        spacing=16,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
     )
