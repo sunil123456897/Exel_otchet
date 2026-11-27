@@ -9,11 +9,11 @@ from pathlib import Path
 import flet as ft
 
 _APP_DIR = Path(__file__).resolve().parents[1]
-_REPO_ROOT = _APP_DIR.parent
 if str(_APP_DIR) not in sys.path:
     sys.path.insert(0, str(_APP_DIR))
 
 from ui.bridge import BackendBridge
+from ui.components.command_palette import show_command_palette
 from ui.components.header import build_header
 from ui.components.sidebar import build_sidebar
 from ui.components.status_bar import build_status_bar
@@ -23,7 +23,7 @@ from ui.shortcuts import (
     show_shortcuts_dialog,
 )
 from ui.state import AppState
-from ui.theme import AppTheme
+from ui.theme import AppTheme, _as_icon
 
 
 class _LogStreamHandler(logging.Handler):
@@ -39,11 +39,11 @@ class _LogStreamHandler(logging.Handler):
 def _setup_page(page: ft.Page) -> None:
     from core import __version__
 
-    page.title = f"Master-Report v{__version__} | Financial Consolidator"
-    page.window.width = 1180
-    page.window.height = 860
-    page.window.min_width = 800
-    page.window.min_height = 600
+    page.title = f"Master-Report v{__version__} | Финансовый терминал"
+    page.window.width = 1260
+    page.window.height = 880
+    page.window.min_width = 860
+    page.window.min_height = 620
     page.padding = 0
     page.spacing = 0
 
@@ -55,15 +55,34 @@ def _setup_logging_and_toasts(page: ft.Page, state: AppState) -> logging.Handler
     )
     logging.getLogger().addHandler(log_handler)
 
+    toast_styles = {
+        "success": (AppTheme.SUCCESS, ft.Icons.CHECK_CIRCLE_OUTLINE),
+        "error": (AppTheme.ERROR, ft.Icons.ERROR_OUTLINE),
+        "warning": (AppTheme.WARNING, ft.Icons.WARNING_AMBER_ROUNDED),
+        "info": (AppTheme.PRIMARY, ft.Icons.INFO_OUTLINE),
+    }
+
     def _show_toast(message: str, level: str) -> None:
-        bg = {
-            "success": AppTheme.SUCCESS,
-            "error": AppTheme.ERROR,
-            "warning": AppTheme.WARNING,
-        }.get(level, AppTheme.PRIMARY)
+        bg, icon_name = toast_styles.get(level, toast_styles["info"])
         snack = ft.SnackBar(
-            content=ft.Text(message, color=ft.Colors.WHITE, weight=ft.FontWeight.W_500),
+            content=ft.Row(
+                controls=[
+                    ft.Icon(_as_icon(icon_name), color=ft.Colors.WHITE, size=18),
+                    ft.Text(
+                        message,
+                        color=ft.Colors.WHITE,
+                        weight=ft.FontWeight.W_500,
+                        size=13,
+                        expand=True,
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
             bgcolor=bg,
+            behavior=ft.SnackBarBehavior.FLOATING,
+            duration=3200,
+            shape=ft.RoundedRectangleBorder(radius=8),
             open=True,
         )
         page.show_dialog(snack)
@@ -72,12 +91,21 @@ def _setup_logging_and_toasts(page: ft.Page, state: AppState) -> logging.Handler
     return log_handler
 
 
+def _is_rail_extended(page: ft.Page, event: object = None) -> bool:
+    ev_w = getattr(event, "width", None)
+    page_w = getattr(page, "width", None)
+    win_w = getattr(getattr(page, "window", None), "width", None)
+    effective_w = ev_w or page_w or win_w or 1260
+    return float(effective_w) >= 980
+
+
 def main(page: ft.Page) -> None:
     """Main Flet application layout and event loop."""
     _setup_page(page)
 
     state = AppState()
     AppTheme.apply_to_page(page, dark_mode=state.dark_mode)
+    page.update()
     log_handler = _setup_logging_and_toasts(page, state)
 
     bridge = BackendBridge(state)
@@ -101,39 +129,64 @@ def main(page: ft.Page) -> None:
     if integrity_warn:
         state.show_toast(f"Предупреждение БД: {integrity_warn}", "warning")
 
-    content_area = ft.Container(padding=16, expand=True)
+    content_area = ft.Container(padding=ft.Padding.symmetric(horizontal=20, vertical=16), expand=True)
     header_container = ft.Container()
     sidebar_container = ft.Container()
+    divider_bar = ft.VerticalDivider(width=1, color=AppTheme.divider(state.dark_mode))
     status_bar_container = ft.Container()
     refresh_lock = threading.RLock()
 
     def _on_toggle_theme() -> None:
         state.dark_mode = not state.dark_mode
         AppTheme.apply_to_page(page, dark_mode=state.dark_mode)
+        divider_bar.color = AppTheme.divider(state.dark_mode)
+        page.update()
         state.notify()
 
     def _on_nav_change(index: int) -> None:
         state.active_nav_index = index
         state.notify()
 
+    def _on_open_palette() -> None:
+        show_command_palette(
+            page,
+            state,
+            bridge,
+            _on_nav_change,
+            _on_toggle_theme,
+            lambda: show_shortcuts_dialog(page),
+        )
+
     def _refresh_ui() -> None:
         with refresh_lock:
             if state.active_nav_index != 7:
                 state.set_log_listener(None)
             header_container.content = build_header(
-                state, _on_toggle_theme, on_show_shortcuts=lambda: show_shortcuts_dialog(page)
+                state,
+                _on_toggle_theme,
+                on_show_shortcuts=lambda: show_shortcuts_dialog(page),
+                on_open_palette=_on_open_palette,
             )
-            sidebar_container.content = build_sidebar(state, _on_nav_change)
+            sidebar_container.content = build_sidebar(
+                state, _on_nav_change, extended=_is_rail_extended(page)
+            )
             content_area.content = render_view_for_index(state.active_nav_index, state, bridge, page)
             status_bar_container.content = build_status_bar(
                 state,
-                on_cancel=lambda: bridge.request_cancel(),
-                on_open_file=lambda p: bridge.open_file(p),
-                on_open_folder=lambda p: bridge.open_folder(p),
+                on_cancel=bridge.request_cancel,
+                on_open_file=bridge.open_file,
+                on_open_folder=bridge.open_folder,
             )
             page.update()
 
+    def _on_resize(e: object = None) -> None:
+        sidebar_container.content = build_sidebar(
+            state, _on_nav_change, extended=_is_rail_extended(page, e)
+        )
+        page.update()
+
     state.add_listener(_refresh_ui)
+    page.on_resize = _on_resize
 
     page.on_keyboard_event = lambda e: handle_global_keyboard(
         e,
@@ -142,20 +195,15 @@ def main(page: ft.Page) -> None:
         _on_toggle_theme,
         _on_nav_change,
         lambda: show_shortcuts_dialog(page),
+        _on_open_palette,
     )
-
-    _refresh_ui()
 
     page.add(
         ft.Column(
             controls=[
                 header_container,
                 ft.Row(
-                    controls=[
-                        sidebar_container,
-                        ft.VerticalDivider(width=1, color=ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE)),
-                        content_area,
-                    ],
+                    controls=[sidebar_container, divider_bar, content_area],
                     spacing=0,
                     expand=True,
                 ),
@@ -165,6 +213,7 @@ def main(page: ft.Page) -> None:
             expand=True,
         )
     )
+    _refresh_ui()
 
 
 if __name__ == "__main__":

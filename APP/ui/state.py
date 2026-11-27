@@ -75,10 +75,27 @@ class AppState:
         self.universal_tolerance: str = "0.00"
         self.universal_last_result: Optional[Any] = None
 
+        # Persisted View Filters
+        self.employees_search_query: str = ""
+        self.employees_only_missing: bool = False
+        self.recon_status_filter: str = "all"
+        self.recon_search_query: str = ""
+        self.recon_page: int = 1
+        self.diag_log_filter: str = "all"
+        self.diag_log_query: str = ""
+        self.universal_only_diffs: bool = False
+
         # Callbacks for UI updates
         self._listeners: List[Callable[[], None]] = []
         self._log_listeners: List[Callable[[], None]] = []
         self._toast_handlers: List[Callable[[str, str], None]] = []
+
+    @property
+    def elapsed_seconds(self) -> float:
+        """Return elapsed seconds for active operation or 0.0 when idle."""
+        if not self.is_busy or self.operation_start_time is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self.operation_start_time)
 
     def add_listener(self, listener: Callable[[], None]) -> None:
         """Register a callback that fires whenever state changes."""

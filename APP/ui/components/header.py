@@ -4,8 +4,38 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 import flet as ft
+from ui.components.sidebar import NAV_SECTIONS
 from ui.state import AppState
 from ui.theme import AppTheme, hotkey_badge
+
+
+def _build_drive_chip(drive: str, is_online: bool, dark_mode: bool) -> ft.Container:
+    dot_color = AppTheme.SUCCESS if is_online else AppTheme.muted(dark_mode)
+    return ft.Container(
+        content=ft.Row(
+            controls=[
+                ft.Container(
+                    width=7,
+                    height=7,
+                    border_radius=4,
+                    bgcolor=dot_color,
+                ),
+                ft.Text(
+                    f"{drive}:",
+                    size=11,
+                    weight=ft.FontWeight.W_600,
+                    color=AppTheme.SUCCESS if is_online else AppTheme.muted(dark_mode),
+                ),
+            ],
+            spacing=5,
+            tight=True,
+        ),
+        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+        border_radius=6,
+        bgcolor=ft.Colors.with_opacity(0.08, dot_color),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.16, dot_color)),
+        tooltip=f"Сетевой диск {drive}: {'Доступен' if is_online else 'Не подключен'}",
+    )
 
 
 def build_header(
@@ -13,120 +43,120 @@ def build_header(
     on_toggle_theme: Callable[[], None],
     on_show_shortcuts: Optional[Callable[[], None]] = None,
     version: Optional[str] = None,
+    on_open_palette: Optional[Callable[[], None]] = None,
 ) -> ft.Container:
-    """Build the clean top navigation/status header."""
+    """Build the calm 52px Swiss Financial Terminal top bar."""
     if version is None:
         from core import __version__
 
         version = __version__
 
-    # Network status badges
-    network_chips: list[ft.Control] = []
-    for drive, is_online in state.network_drive_status.items():
-        color = AppTheme.SUCCESS if is_online else ft.Colors.GREY_500
-        icon = ft.Icons.CHECK_CIRCLE if is_online else ft.Icons.CLOUD_OFF
-        network_chips.append(
+    section_name = (
+        NAV_SECTIONS[state.active_nav_index]
+        if 0 <= state.active_nav_index < len(NAV_SECTIONS)
+        else ""
+    )
+
+    network_chips: list[ft.Control] = [
+        _build_drive_chip(drive, is_online, state.dark_mode)
+        for drive, is_online in state.network_drive_status.items()
+    ]
+
+    right_controls: list[ft.Control] = []
+    if state.is_busy:
+        right_controls.append(
             ft.Container(
                 content=ft.Row(
                     controls=[
-                        ft.Icon(icon, size=12, color=color),
-                        ft.Text(f"{drive}:", size=11, weight=ft.FontWeight.BOLD, color=color),
+                        ft.ProgressRing(width=12, height=12, stroke_width=2, color=AppTheme.PRIMARY),
+                        ft.Text(
+                            "Выполняется...",
+                            size=11,
+                            weight=ft.FontWeight.W_600,
+                            color=AppTheme.PRIMARY,
+                        ),
                     ],
-                    spacing=4,
+                    spacing=6,
+                    tight=True,
                 ),
-                padding=ft.Padding.symmetric(horizontal=7, vertical=3),
-                border_radius=4,
-                bgcolor=ft.Colors.with_opacity(0.08, color),
-                border=ft.Border.all(1, ft.Colors.with_opacity(0.12, color)),
-                tooltip=f"Диск {drive}: {'Доступен' if is_online else 'Не подключен'}",
+                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                border_radius=6,
+                bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
             )
         )
 
-    # Activity indicator
-    activity_badge = (
-        ft.Container(
-            content=ft.Row(
-                controls=[
-                    ft.ProgressRing(width=12, height=12, stroke_width=2, color=AppTheme.PRIMARY),
-                    ft.Text(
-                        "Обработка...", size=11, weight=ft.FontWeight.W_500, color=AppTheme.PRIMARY
-                    ),
-                ],
-                spacing=6,
-            ),
-            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-            border_radius=4,
-            bgcolor=ft.Colors.with_opacity(0.1, AppTheme.PRIMARY),
+    if on_open_palette is not None:
+        right_controls.append(
+            ft.Container(
+                content=ft.Row(
+                    controls=[
+                        ft.Icon(ft.Icons.SEARCH, size=14, color=AppTheme.muted(state.dark_mode)),
+                        ft.Text("Команды", size=11, color=AppTheme.muted(state.dark_mode)),
+                        hotkey_badge("Ctrl+K"),
+                    ],
+                    spacing=6,
+                    tight=True,
+                ),
+                padding=ft.Padding.symmetric(horizontal=9, vertical=4),
+                border_radius=6,
+                border=ft.Border.all(1, AppTheme.input_border(state.dark_mode)),
+                bgcolor=AppTheme.surface_alt(state.dark_mode),
+                tooltip="Открыть палитру команд и быстрых переходов (Ctrl+K)",
+                on_click=lambda _e: on_open_palette(),
+            )
         )
-        if state.is_busy
-        else ft.Container(
-            content=ft.Row(
-                controls=[
-                    ft.Icon(ft.Icons.CHECK, size=12, color=AppTheme.SUCCESS),
-                    ft.Text("Готов", size=11, color=AppTheme.SUCCESS, weight=ft.FontWeight.W_500),
-                ],
-                spacing=4,
-            ),
-            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-            border_radius=4,
-            bgcolor=ft.Colors.with_opacity(0.08, AppTheme.SUCCESS),
-        )
-    )
 
-    right_controls: list[ft.Control] = [
-        activity_badge,
-        ft.Row(controls=network_chips, spacing=6),
-        ft.Container(
-            width=1, height=18, bgcolor=ft.Colors.with_opacity(0.12, ft.Colors.ON_SURFACE)
-        ),
-        ft.IconButton(
-            icon=ft.Icons.LIGHT_MODE if state.dark_mode else ft.Icons.DARK_MODE,
-            tooltip="Сменить тему (Ctrl+T)",
-            icon_size=18,
-            on_click=lambda e: on_toggle_theme(),
-        ),
-    ]
+    right_controls.extend(
+        [
+            ft.Row(controls=network_chips, spacing=6),
+            ft.Container(width=1, height=18, bgcolor=AppTheme.divider(state.dark_mode)),
+            ft.IconButton(
+                icon=ft.Icons.LIGHT_MODE if state.dark_mode else ft.Icons.DARK_MODE,
+                icon_color=AppTheme.muted(state.dark_mode),
+                tooltip="Переключить тему (Ctrl+T)",
+                icon_size=18,
+                on_click=lambda _e: on_toggle_theme(),
+            ),
+        ]
+    )
 
     if on_show_shortcuts:
         right_controls.append(
             ft.IconButton(
                 icon=ft.Icons.KEYBOARD_ALT_OUTLINED,
+                icon_color=AppTheme.muted(state.dark_mode),
                 tooltip="Горячие клавиши (F1)",
                 icon_size=18,
-                on_click=lambda e: on_show_shortcuts(),
+                on_click=lambda _e: on_show_shortcuts(),
             )
+        )
+
+    brand_controls: list[ft.Control] = [
+        ft.Container(
+            content=ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET, size=16, color=ft.Colors.WHITE),
+            padding=ft.Padding.all(6),
+            border_radius=6,
+            bgcolor=AppTheme.PRIMARY,
+        ),
+        ft.Text("Master-Report", size=15, weight=ft.FontWeight.BOLD, color=AppTheme.text(state.dark_mode)),
+        hotkey_badge(f"v{version}"),
+    ]
+    if section_name:
+        brand_controls.extend(
+            [
+                ft.Container(width=1, height=16, bgcolor=AppTheme.divider(state.dark_mode)),
+                ft.Text(section_name, size=13, weight=ft.FontWeight.W_500, color=AppTheme.muted(state.dark_mode)),
+            ]
         )
 
     return ft.Container(
         content=ft.Row(
             controls=[
-                # Brand Title and Version Pill
                 ft.Row(
-                    controls=[
-                        ft.Container(
-                            content=ft.Icon(
-                                ft.Icons.ACCOUNT_BALANCE_WALLET, size=18, color=ft.Colors.WHITE
-                            ),
-                            padding=ft.Padding.all(6),
-                            border_radius=6,
-                            bgcolor=AppTheme.PRIMARY,
-                        ),
-                        ft.Text(
-                            "Master-Report",
-                            size=16,
-                            weight=ft.FontWeight.BOLD,
-                        ),
-                        ft.Text(
-                            "|  Финансовая консолидация",
-                            size=12,
-                            color=ft.Colors.GREY_500,
-                        ),
-                        hotkey_badge(f"v{version}"),
-                    ],
+                    controls=brand_controls,
                     spacing=8,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                # Right Status & Actions
                 ft.Row(
                     controls=right_controls,
                     spacing=8,
@@ -137,6 +167,6 @@ def build_header(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         padding=ft.Padding.symmetric(horizontal=16, vertical=8),
-        bgcolor=ft.Colors.SURFACE,
-        border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.with_opacity(0.1, ft.Colors.OUTLINE))),
+        bgcolor=AppTheme.surface(state.dark_mode),
+        border=ft.Border.only(bottom=ft.BorderSide(1, AppTheme.divider(state.dark_mode))),
     )

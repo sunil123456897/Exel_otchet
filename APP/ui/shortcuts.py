@@ -1,13 +1,15 @@
-"""Global Keyboard Shortcuts, Help Dialog and View Router."""
+"""Global Keyboard Shortcuts, Help Dialog, and View Router."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, Callable, Optional, cast
 import flet as ft
+
 from ui.bridge import BackendBridge
+from ui.components.primitives import close_dialog
 from ui.state import AppState
-from ui.theme import AppTheme
+from ui.theme import AppTheme, hotkey_badge
 from ui.views.aliases_view import build_aliases_view
 from ui.views.consolidation_view import build_consolidation_view
 from ui.views.diagnostics_view import build_diagnostics_view
@@ -19,67 +21,60 @@ from ui.views.universal_mapper_view import build_universal_mapper_view
 
 
 def show_shortcuts_dialog(page: ft.Page) -> None:
+    """Show the Swiss Terminal keyboard shortcut quick reference modal."""
     shortcuts_data = [
+        ("Ctrl + K", "Палитра быстрых команд и переходов"),
         ("Ctrl + 1..8", "Быстрое переключение между вкладками"),
-        ("Ctrl + Enter", "Запуск формирования отчета на текущей вкладке"),
+        ("Ctrl + Enter", "Запуск действия на текущей вкладке"),
+        ("Alt + ← / →", "Сдвинуть выбранную дату на день назад / вперёд"),
         ("Esc", "Отмена текущей длительной операции"),
         ("F5 / Ctrl + R", "Обновление файлов сотрудников и сетевых дисков"),
-        ("Ctrl + T", "Переключение цветовой темы (Темная / Светлая)"),
+        ("Ctrl + T", "Переключение цветовой темы (Тёмная / Светлая)"),
         ("F1", "Открыть данную справку по горячим клавишам"),
     ]
     rows = [
         ft.DataRow(
             cells=[
-                ft.DataCell(
-                    ft.Container(
-                        content=ft.Text(key, weight=ft.FontWeight.BOLD, color=AppTheme.PRIMARY),
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                        border_radius=4,
-                        bgcolor=ft.Colors.with_opacity(0.08, AppTheme.PRIMARY),
-                    )
-                ),
+                ft.DataCell(hotkey_badge(key)),
                 ft.DataCell(ft.Text(desc, size=13)),
             ]
         )
         for key, desc in shortcuts_data
     ]
 
-    def _close_dialog() -> None:
-        page_close = getattr(page, "close", None)
-        if hasattr(page, "pop_dialog"):
-            page.pop_dialog()
-        elif callable(page_close):
-            page_close(dialog)
-        else:
-            dialog.open = False
-            page.update()
-
     dialog: ft.AlertDialog = ft.AlertDialog(
         title=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.KEYBOARD, color=AppTheme.PRIMARY, size=22),
-                ft.Text("Горячие клавиши Master-Report", weight=ft.FontWeight.BOLD),
+                ft.Icon(ft.Icons.KEYBOARD, color=AppTheme.PRIMARY, size=20),
+                ft.Text("Горячие клавиши Master-Report", weight=ft.FontWeight.BOLD, size=15),
             ],
             spacing=8,
         ),
         content=ft.Container(
             content=ft.DataTable(
                 columns=[
-                    ft.DataColumn(label=cast(Any, ft.Text("Сочетание клавиш", weight=ft.FontWeight.BOLD))),
+                    ft.DataColumn(label=cast(Any, ft.Text("Сочетание", weight=ft.FontWeight.BOLD))),
                     ft.DataColumn(label=cast(Any, ft.Text("Действие", weight=ft.FontWeight.BOLD))),
                 ],
                 rows=rows,
+                heading_row_height=34,
+                data_row_min_height=34,
+                data_row_max_height=38,
             ),
             width=520,
         ),
         actions=[
             ft.Button(
-                content="Понятно",
-                style=ft.ButtonStyle(color=ft.Colors.WHITE, bgcolor=AppTheme.PRIMARY),
-                on_click=lambda e: _close_dialog(),
+                content="Закрыть",
+                style=ft.ButtonStyle(
+                    color=ft.Colors.WHITE,
+                    bgcolor=AppTheme.PRIMARY,
+                    shape=ft.RoundedRectangleBorder(radius=6),
+                ),
+                on_click=lambda _e: close_dialog(page, dialog),
             )
         ],
-        actions_alignment=ft.MainAxisAlignment.END,
+        actions_alignment=cast(Any, ft.MainAxisAlignment.END),
     )
     page.show_dialog(dialog)
 
@@ -90,7 +85,8 @@ def render_view_for_index(
     bridge: BackendBridge,
     page: ft.Page,
 ) -> ft.Control:
-    builders = {
+    """Instantiate the active workspace view directly without redundant outer scrolling."""
+    builders: dict[int, Callable[[], ft.Control]] = {
         0: lambda: build_consolidation_view(state, bridge, page),
         1: lambda: build_rsch_view(state, bridge, page),
         2: lambda: build_reconciliation_view(state, bridge, page),
@@ -100,8 +96,10 @@ def render_view_for_index(
         6: lambda: build_settings_view(state, bridge, page),
         7: lambda: build_diagnostics_view(state, bridge, page),
     }
-    view = builders.get(index, lambda: ft.Text("Страница не найдена"))()
-    return ft.Column(controls=[view], scroll=ft.ScrollMode.AUTO, expand=True)
+    builder = builders.get(index)
+    if builder is None:
+        return ft.Text("Страница не найдена")
+    return builder()
 
 
 def _trigger_reconciliation_shortcut(state: AppState, bridge: BackendBridge) -> None:
@@ -118,6 +116,8 @@ def _trigger_reconciliation_shortcut(state: AppState, bridge: BackendBridge) -> 
     if m_path.exists() and r_path.exists():
         out_p = out_dir / f"Сверка_{state.target_date.strftime('%d.%m.%Y')}.xlsx"
         bridge.run_reconciliation({"Общий": m_path}, r_path, out_p)
+    else:
+        state.show_toast("Укажите существующие файлы Master-Report и РСЧ для сверки", "warning")
 
 
 def _trigger_universal_shortcut(state: AppState, bridge: BackendBridge) -> None:
@@ -127,6 +127,7 @@ def _trigger_universal_shortcut(state: AppState, bridge: BackendBridge) -> None:
         and state.universal_map_amount_a
         and state.universal_map_amount_b
     ):
+        state.show_toast("Выберите Файл А, Файл Б и колонки сумм для запуска", "warning")
         return
     from core.services.pipelines import TableSourceSpec
 
@@ -153,16 +154,57 @@ def _trigger_universal_shortcut(state: AppState, bridge: BackendBridge) -> None:
     )
 
 
-def _trigger_enter_action(state: AppState, bridge: BackendBridge) -> None:
+def trigger_active_tab_action(state: AppState, bridge: BackendBridge) -> None:
+    """Execute the primary report/reconciliation action for the current tab safely."""
+    if state.is_busy:
+        return
     idx = state.active_nav_index
     if idx == 0:
+        if state.period_mode and state.start_date > state.end_date:
+            state.show_toast("Дата начала периода позже даты окончания", "warning")
+            return
         bridge.run_consolidation()
     elif idx == 1:
+        if not state.rsch_sources:
+            state.show_toast("Добавьте хотя бы один файл выписки РСЧ", "warning")
+            return
         bridge.run_rsch(state.rsch_sources)
     elif idx == 2:
         _trigger_reconciliation_shortcut(state, bridge)
     elif idx == 3:
         _trigger_universal_shortcut(state, bridge)
+
+
+def _trigger_enter_action(state: AppState, bridge: BackendBridge) -> None:
+    trigger_active_tab_action(state, bridge)
+
+
+def _handle_ctrl_shortcut(
+    key: str,
+    state: AppState,
+    bridge: BackendBridge,
+    on_toggle_theme: Callable[[], None],
+    on_nav_change: Callable[[int], None],
+    on_open_palette: Optional[Callable[[], None]],
+) -> bool:
+    low = key.lower()
+    if low == "r":
+        bridge.refresh_network_and_employees()
+        state.show_toast("Обновление файлов сотрудников и дисков...", "info")
+        return True
+    if low == "k" and on_open_palette is not None:
+        on_open_palette()
+        return True
+    if low == "t":
+        on_toggle_theme()
+        return True
+    if key in "12345678":
+        on_nav_change(int(key) - 1)
+        return True
+    if key in ("Enter", "Numpad Enter") and not state.is_busy:
+        _trigger_enter_action(state, bridge)
+        return True
+    return False
 
 
 def handle_global_keyboard(
@@ -172,9 +214,12 @@ def handle_global_keyboard(
     on_toggle_theme: Callable[[], None],
     on_nav_change: Callable[[int], None],
     show_shortcuts_dialog_fn: Callable[[], None],
+    on_open_palette: Optional[Callable[[], None]] = None,
 ) -> None:
+    """Process application-wide hotkeys without stealing normal input focus."""
     key = getattr(e, "key", "")
-    ctrl = getattr(e, "ctrl", False)
+    ctrl = bool(getattr(e, "ctrl", False))
+    alt = bool(getattr(e, "alt", False))
 
     if key == "Escape" and state.is_busy:
         bridge.request_cancel()
@@ -182,15 +227,15 @@ def handle_global_keyboard(
     if key == "F1":
         show_shortcuts_dialog_fn()
         return
-    if key == "F5" or (ctrl and key.lower() == "r"):
+    if key == "F5":
         bridge.refresh_network_and_employees()
         state.show_toast("Обновление файлов сотрудников и дисков...", "info")
         return
-    if ctrl and key.lower() == "t":
-        on_toggle_theme()
+    if ctrl:
+        _handle_ctrl_shortcut(key, state, bridge, on_toggle_theme, on_nav_change, on_open_palette)
         return
-    if ctrl and key in "12345678":
-        on_nav_change(int(key) - 1)
-        return
-    if ctrl and key in ("Enter", "Numpad Enter") and not state.is_busy:
-        _trigger_enter_action(state, bridge)
+    if alt and state.active_nav_index in (0, 1, 2):
+        step_map = {"ArrowLeft": -1, "Arrow Left": -1, "Left": -1, "ArrowRight": 1, "Arrow Right": 1, "Right": 1}
+        delta = step_map.get(key)
+        if delta is not None:
+            state.step_target_date(delta)

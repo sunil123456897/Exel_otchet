@@ -8,7 +8,12 @@ from typing import Callable, Optional
 import flet as ft
 
 from ui.state import AppState
-from ui.theme import AppTheme
+from ui.theme import MONO_FONT, AppTheme
+
+
+def _format_elapsed(seconds: float) -> str:
+    mins, secs = divmod(max(0, int(seconds)), 60)
+    return f"{mins:02d}:{secs:02d}"
 
 
 def _build_db_badge(state: AppState) -> ft.Container:
@@ -32,9 +37,10 @@ def _build_db_badge(state: AppState) -> ft.Container:
                     color=color,
                 ),
             ],
-            spacing=3,
+            spacing=4,
+            tight=True,
         ),
-        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        padding=ft.Padding.symmetric(horizontal=7, vertical=3),
         border_radius=4,
         bgcolor=ft.Colors.with_opacity(0.08, color),
         tooltip=db_msg,
@@ -44,20 +50,34 @@ def _build_db_badge(state: AppState) -> ft.Container:
 def _build_left_status_controls(state: AppState) -> list[ft.Control]:
     left_controls: list[ft.Control] = [_build_db_badge(state)]
     if state.is_busy:
+        pct = round(max(0.0, min(1.0, float(state.progress_value))) * 100)
+        elapsed_label = _format_elapsed(getattr(state, "elapsed_seconds", 0.0))
         left_controls.extend(
             [
                 ft.ProgressRing(width=14, height=14, stroke_width=2, color=AppTheme.PRIMARY),
-                ft.Text(state.status_message, size=12, weight=ft.FontWeight.W_500),
+                ft.Text(
+                    state.status_message,
+                    size=12,
+                    weight=ft.FontWeight.W_600,
+                    color=AppTheme.text(state.dark_mode),
+                ),
+                ft.Text(f"{pct}%  •  {elapsed_label}", size=11, font_family=MONO_FONT, color=AppTheme.PRIMARY),
             ]
         )
         if state.current_file_info:
             left_controls.append(
-                ft.Text(f"({state.current_file_info})", size=11, color=ft.Colors.GREY_500)
+                ft.Text(
+                    state.current_file_info,
+                    size=11,
+                    color=AppTheme.muted(state.dark_mode),
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    max_lines=1,
+                )
             )
         return left_controls
 
     msg_lower = state.status_message.lower()
-    is_success = "успешно" in msg_lower or "готов" in msg_lower
+    is_success = "успешно" in msg_lower or "готов" in msg_lower or "завершена" in msg_lower
     is_error = "ошибка" in msg_lower
     status_icon = (
         ft.Icons.CHECK_CIRCLE
@@ -67,7 +87,7 @@ def _build_left_status_controls(state: AppState) -> list[ft.Control]:
     status_color = (
         AppTheme.SUCCESS
         if is_success
-        else (AppTheme.ERROR if is_error else ft.Colors.ON_SURFACE_VARIANT)
+        else (AppTheme.ERROR if is_error else AppTheme.muted(state.dark_mode))
     )
     left_controls.extend(
         [
@@ -118,21 +138,28 @@ def _build_right_action_controls(
             content=ft.Row(
                 controls=[
                     ft.Icon(ft.Icons.DESCRIPTION_OUTLINED, size=14, color=AppTheme.PRIMARY),
-                    ft.Text(p.name, size=11, weight=ft.FontWeight.BOLD),
+                    ft.Text(
+                        p.name,
+                        size=11,
+                        weight=ft.FontWeight.BOLD,
+                        font_family=MONO_FONT,
+                        color=AppTheme.text(state.dark_mode),
+                    ),
                 ],
-                spacing=4,
+                spacing=5,
+                tight=True,
             ),
             padding=ft.Padding.symmetric(horizontal=8, vertical=4),
             border_radius=4,
             bgcolor=ft.Colors.with_opacity(0.08, AppTheme.PRIMARY),
         ),
         ft.Button(
-            content="Открыть файл в Excel",
+            content="Открыть в Excel",
             icon=ft.Icons.LAUNCH,
             style=ft.ButtonStyle(
                 color=ft.Colors.WHITE,
                 bgcolor=AppTheme.SUCCESS,
-                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                 shape=ft.RoundedRectangleBorder(radius=6),
             ),
             on_click=lambda _e, path=p: on_open_file(path),
@@ -158,8 +185,8 @@ def _build_progress_bar(state: AppState) -> Optional[ft.ProgressBar]:
     return ft.ProgressBar(
         value=bar_val,
         color=AppTheme.PRIMARY,
-        bgcolor=ft.Colors.with_opacity(0.1, AppTheme.PRIMARY),
-        height=2,
+        bgcolor=ft.Colors.with_opacity(0.12, AppTheme.PRIMARY),
+        height=3,
     )
 
 
@@ -169,7 +196,7 @@ def build_status_bar(
     on_open_file: Callable[[Path], None],
     on_open_folder: Optional[Callable[[Path], None]] = None,
 ) -> ft.Container:
-    """Build the persistent footer tracking background tasks, progress and output."""
+    """Build the persistent footer tracking background tasks, progress, and last artifact."""
     bar_items: list[ft.Control] = []
     progress_bar = _build_progress_bar(state)
     if progress_bar:
@@ -195,11 +222,9 @@ def build_status_bar(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.Padding.symmetric(horizontal=20, vertical=8),
-            bgcolor=ft.Colors.SURFACE,
-            border=ft.Border.only(
-                top=ft.BorderSide(1, ft.Colors.with_opacity(0.08, ft.Colors.OUTLINE))
-            ),
+            padding=ft.Padding.symmetric(horizontal=16, vertical=7),
+            bgcolor=AppTheme.surface(state.dark_mode),
+            border=ft.Border.only(top=ft.BorderSide(1, AppTheme.divider(state.dark_mode))),
         )
     )
 

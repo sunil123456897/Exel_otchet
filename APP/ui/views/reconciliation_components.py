@@ -1,54 +1,62 @@
-"""Reconciliation UI components and results table builder."""
+"""Reconciliation UI components and paginated results table builder."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Callable, cast
 import flet as ft
-from ui.theme import AppTheme, card_container, stat_card, status_badge
+
+from ui.components.paginated_grid import (
+    PaginationState,
+    build_paginated_grid_controls,
+    filter_financial_rows,
+    paginate_rows,
+)
+from ui.components.primitives import empty_state, inline_metric
+from ui.theme import MONO_FONT, AppTheme, card_container, status_badge
+
+_STATUS_FILTERS: tuple[tuple[str, str], ...] = (
+    ("all", "Все"),
+    ("exact", "Точные"),
+    ("alias", "Синонимы"),
+    ("fuzzy", "Нечеткие"),
+    ("unmapped", "Не сопоставлено"),
+)
 
 
 def build_reconciliation_kpi_strip(
     master_path: Path,
     rsch_path: Path,
     target_date_str: str,
+    *,
+    dark_mode: bool = False,
 ) -> ft.Control:
+    """Build top telemetry strip for selected reconciliation workbooks."""
     master_ready = master_path.exists() if hasattr(master_path, "exists") else False
     rsch_ready = rsch_path.exists() if hasattr(rsch_path, "exists") else False
 
     return ft.Row(
         controls=[
-            stat_card(
+            inline_metric(
                 "Мастер-отчет",
-                "Готов" if master_ready else "Не найден",
-                master_path.name,
-                cast(str, ft.Icons.TABLE_CHART),
-                AppTheme.SUCCESS if master_ready else AppTheme.WARNING,
-                width=190,
+                f"{'Готов' if master_ready else 'Не найден'}  •  {master_path.name}",
+                icon=ft.Icons.TABLE_CHART,
+                color=AppTheme.SUCCESS if master_ready else AppTheme.WARNING,
+                dark_mode=dark_mode,
             ),
-            stat_card(
+            inline_metric(
                 "Отчет РСЧ",
-                "Готов" if rsch_ready else "Не найден",
-                rsch_path.name,
-                cast(str, ft.Icons.ACCOUNT_BALANCE),
-                AppTheme.SUCCESS if rsch_ready else AppTheme.WARNING,
-                width=190,
+                f"{'Готов' if rsch_ready else 'Не найден'}  •  {rsch_path.name}",
+                icon=ft.Icons.ACCOUNT_BALANCE,
+                color=AppTheme.SUCCESS if rsch_ready else AppTheme.WARNING,
+                dark_mode=dark_mode,
             ),
-            stat_card(
+            inline_metric(
                 "Дата сверки",
                 target_date_str,
-                "Сопоставление данных",
-                cast(str, ft.Icons.CALENDAR_MONTH),
-                AppTheme.INFO,
-                width=170,
-            ),
-            stat_card(
-                "Сверка кураторов",
-                "Авто",
-                "Общий + Борис + Иван",
-                cast(str, ft.Icons.SYNC_ALT),
-                AppTheme.PRIMARY,
-                width=180,
+                icon=ft.Icons.CALENDAR_MONTH,
+                color=AppTheme.INFO,
+                dark_mode=dark_mode,
             ),
         ],
         spacing=10,
@@ -57,44 +65,129 @@ def build_reconciliation_kpi_strip(
 
 
 def build_reconciliation_ref_card(dark_mode: bool) -> ft.Control:
-    return card_container(
+    """Render a compact 1-line inline legend of reconciliation match statuses."""
+    return ft.Container(
         content=ft.Row(
             controls=[
-                ft.Container(
-                    content=ft.Column(
-                        controls=[
-                            status_badge("СВЕРЕНО (Зеленый)", "success", dark_mode=dark_mode),
-                            ft.Text("Сумма и контрагент полностью совпали", size=11, color=ft.Colors.GREY_500),
-                        ],
-                        spacing=4,
-                    ),
-                    expand=True,
+                ft.Row(
+                    controls=[
+                        status_badge("СВЕРЕНО", "success", dark_mode=dark_mode),
+                        ft.Text("Точное совпадение", size=11, color=AppTheme.muted(dark_mode)),
+                    ],
+                    spacing=6,
+                    tight=True,
                 ),
-                ft.Container(
-                    content=ft.Column(
-                        controls=[
-                            status_badge("ПРОВЕРИТЬ (Желтый)", "warning", dark_mode=dark_mode),
-                            ft.Text("Совпала сумма, но отличается написание клиента", size=11, color=ft.Colors.GREY_500),
-                        ],
-                        spacing=4,
-                    ),
-                    expand=True,
+                ft.Row(
+                    controls=[
+                        status_badge("ПРОВЕРИТЬ", "warning", dark_mode=dark_mode),
+                        ft.Text("Сумма совпала, имя отличается", size=11, color=AppTheme.muted(dark_mode)),
+                    ],
+                    spacing=6,
+                    tight=True,
                 ),
-                ft.Container(
-                    content=ft.Column(
-                        controls=[
-                            status_badge("РАСХОЖДЕНИЕ (Красный)", "error", dark_mode=dark_mode),
-                            ft.Text("Строка отсутствует во втором источнике", size=11, color=ft.Colors.GREY_500),
-                        ],
-                        spacing=4,
-                    ),
-                    expand=True,
+                ft.Row(
+                    controls=[
+                        status_badge("РАСХОЖДЕНИЕ", "error", dark_mode=dark_mode),
+                        ft.Text("Нет во 2-м источнике", size=11, color=AppTheme.muted(dark_mode)),
+                    ],
+                    spacing=6,
+                    tight=True,
                 ),
             ],
-            spacing=12,
+            spacing=14,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        title="Стандарты классификации расхождений",
-        icon=cast(str, ft.Icons.LIGHTBULB_OUTLINE),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        border_radius=8,
+        bgcolor=AppTheme.rail_bg(dark_mode),
+        border=ft.Border.all(1, AppTheme.border(dark_mode)),
+    )
+
+
+def _match_status_badge(status_str: str) -> tuple[str, bool]:
+    status_upper = status_str.upper()
+    if status_upper in ("UNMAPPED", "ERROR", "MISMATCH"):
+        return "error", True
+    if status_upper == "FUZZY":
+        return "warning", False
+    if status_upper == "ALIAS":
+        return "info", False
+    return "success", False
+
+
+def _filter_recon_rows(
+    results: list[dict[str, Any]], query: str, status_filter: str
+) -> list[dict[str, Any]]:
+    if status_filter == "unmapped":
+        base = [
+            r
+            for r in results
+            if str(r.get("status", "")).upper() in ("UNMAPPED", "ERROR", "MISMATCH")
+        ]
+        return filter_financial_rows(base, search_query=query, status_filter="all")
+    return filter_financial_rows(results, search_query=query, status_filter=status_filter)
+
+
+def _build_results_table(
+    page_rows: list[dict[str, Any]],
+    dark_mode: bool,
+    on_create_alias: Callable[[str], None],
+    on_reset_filters: Callable[[], None],
+) -> ft.Control:
+    if not page_rows:
+        return empty_state(
+            ft.Icons.FILTER_ALT_OFF,
+            "Записи не найдены",
+            "Измените поисковый запрос или переключите статус-фильтр.",
+            dark_mode=dark_mode,
+            actions=[ft.TextButton("Сбросить фильтры", on_click=lambda _e: on_reset_filters())],
+            vertical_padding=22,
+        )
+
+    rows_ctrl: list[ft.DataRow] = []
+    for idx, r in enumerate(page_rows):
+        cust = str(r.get("customer", ""))
+        status_str = str(r.get("status", "UNMAPPED"))
+        amt_str = str(r.get("amount", "0.00"))
+        badge_type, is_unmapped = _match_status_badge(status_str)
+        row_bg = AppTheme.surface_alt(dark_mode) if idx % 2 == 1 else ft.Colors.TRANSPARENT
+
+        action_btn = (
+            ft.TextButton(
+                "+ Создать синоним",
+                icon=ft.Icons.ADD_LINK,
+                on_click=lambda _e, c=cust: on_create_alias(c),
+            )
+            if is_unmapped
+            else ft.Text("—", color=AppTheme.muted(dark_mode))
+        )
+
+        rows_ctrl.append(
+            ft.DataRow(
+                color=row_bg,
+                cells=[
+                    ft.DataCell(ft.Text(cust, weight=ft.FontWeight.W_500, size=13, color=AppTheme.text(dark_mode))),
+                    ft.DataCell(
+                        ft.Text(amt_str, font_family=MONO_FONT, text_align=ft.TextAlign.RIGHT, size=13, color=AppTheme.text(dark_mode))
+                    ),
+                    ft.DataCell(status_badge(status_str, badge_type, dark_mode=dark_mode)),
+                    ft.DataCell(action_btn),
+                ],
+            )
+        )
+
+    return ft.DataTable(
+        columns=[
+            ft.DataColumn(label=cast(Any, ft.Text("Контрагент", weight=ft.FontWeight.BOLD, size=12, color=AppTheme.text(dark_mode)))),
+            ft.DataColumn(label=cast(Any, ft.Text("Сумма", weight=ft.FontWeight.BOLD, size=12, color=AppTheme.text(dark_mode))), numeric=True),
+            ft.DataColumn(label=cast(Any, ft.Text("Статус", weight=ft.FontWeight.BOLD, size=12, color=AppTheme.text(dark_mode)))),
+            ft.DataColumn(label=cast(Any, ft.Text("Действие", weight=ft.FontWeight.BOLD, size=12, color=AppTheme.text(dark_mode)))),
+        ],
+        rows=rows_ctrl,
+        heading_row_height=36,
+        data_row_min_height=36,
+        data_row_max_height=40,
+        column_spacing=44,
     )
 
 
@@ -102,7 +195,11 @@ def build_results_section(
     results: list[dict[str, Any]],
     dark_mode: bool,
     on_create_alias: Callable[[str], None],
+    *,
+    state: Any = None,
+    page: Any = None,
 ) -> list[ft.Control]:
+    """Render reconciliation metrics + searchable paginated results table."""
     if not results:
         return []
 
@@ -113,82 +210,117 @@ def build_results_section(
         1 for r in results if str(r.get("status", "")).upper() in ("UNMAPPED", "ERROR", "MISMATCH")
     )
 
-    audit_kpi_strip = ft.Row(
+    audit_metrics = ft.Row(
         controls=[
-            stat_card("Точные совпадения", str(exact_cnt), "100% совпадение имени", cast(str, ft.Icons.CHECK_CIRCLE), color=AppTheme.SUCCESS, width=165),
-            stat_card("По синонимам", str(alias_cnt), "Через справочник алиасов", cast(str, ft.Icons.LINK), color=AppTheme.PRIMARY, width=165),
-            stat_card("Нечеткие (Fuzzy)", str(fuzzy_cnt), "Совпадение ≥ 85%", cast(str, ft.Icons.HELP_OUTLINE), color=AppTheme.WARNING, width=165),
-            stat_card("Не сопоставлено", str(unmapped_cnt), "Требуют алиаса", cast(str, ft.Icons.WARNING_AMBER), color=AppTheme.ERROR, width=165),
+            inline_metric("Точные", exact_cnt, icon=ft.Icons.CHECK_CIRCLE, color=AppTheme.SUCCESS, dark_mode=dark_mode),
+            inline_metric("По синонимам", alias_cnt, icon=ft.Icons.LINK, color=AppTheme.PRIMARY, dark_mode=dark_mode),
+            inline_metric("Нечеткие", fuzzy_cnt, icon=ft.Icons.HELP_OUTLINE, color=AppTheme.WARNING, dark_mode=dark_mode),
+            inline_metric("Не сопоставлено", unmapped_cnt, icon=ft.Icons.WARNING_AMBER, color=AppTheme.ERROR if unmapped_cnt else AppTheme.SUCCESS, dark_mode=dark_mode),
         ],
         spacing=10,
         wrap=True,
     )
 
-    results_rows: list[ft.DataRow] = []
-    for idx, r in enumerate(results):
-        cust = str(r.get("customer", ""))
-        status_str = str(r.get("status", "UNMAPPED"))
-        amt_str = str(r.get("amount", "0.00"))
+    filter_status = [getattr(state, "recon_status_filter", "all") if state is not None else "all"]
+    filter_query = [getattr(state, "recon_search_query", "") if state is not None else ""]
+    current_page = [max(1, int(getattr(state, "recon_page", 1))) if state is not None else 1]
 
-        status_upper = status_str.upper()
-        if status_upper in ("UNMAPPED", "ERROR", "MISMATCH"):
-            badge_type = "error"
-            is_unmapped = True
-        elif status_upper == "FUZZY":
-            badge_type = "warning"
-            is_unmapped = False
-        elif status_upper == "ALIAS":
-            badge_type = "info"
-            is_unmapped = False
-        else:
-            badge_type = "success"
-            is_unmapped = False
-
-        is_even = idx % 2 == 0
-        row_bg = (
-            (AppTheme.DARK_SURFACE_VARIANT if dark_mode else AppTheme.LIGHT_SURFACE_VARIANT)
-            if not is_even
-            else ft.Colors.TRANSPARENT
-        )
-
-        action_btn = (
-            ft.TextButton(
-                "+ Создать синоним",
-                icon=ft.Icons.ADD_LINK,
-                on_click=lambda e, c=cust: on_create_alias(c),
-            )
-            if is_unmapped
-            else ft.Text("-", color=AppTheme.TEXT_MUTED)
-        )
-
-        results_rows.append(
-            ft.DataRow(
-                color=row_bg,
-                cells=[
-                    ft.DataCell(ft.Text(cust, weight=ft.FontWeight.W_500)),
-                    ft.DataCell(
-                        ft.Text(amt_str, font_family="JetBrains Mono, Segoe UI Mono, monospace", text_align=ft.TextAlign.RIGHT)
-                    ),
-                    ft.DataCell(status_badge(status_str, badge_type, dark_mode=dark_mode)),
-                    ft.DataCell(action_btn),
-                ],
-            )
-        )
-
-    results_card = card_container(
-        content=ft.DataTable(
-            columns=[
-                ft.DataColumn(label=cast(Any, ft.Text("Контрагент", weight=ft.FontWeight.BOLD))),
-                ft.DataColumn(label=cast(Any, ft.Text("Сумма", weight=ft.FontWeight.BOLD)), numeric=True),
-                ft.DataColumn(label=cast(Any, ft.Text("Статус", weight=ft.FontWeight.BOLD))),
-                ft.DataColumn(label=cast(Any, ft.Text("Действие", weight=ft.FontWeight.BOLD))),
-            ],
-            rows=results_rows,
-            heading_row_height=36,
-            data_row_min_height=36,
-        ),
-        title=f"Результаты сверки ({len(results)} записей)",
-        icon=cast(str, ft.Icons.CHECKLIST),
+    table_host = ft.Container()
+    pager_host = ft.Container()
+    chips_row = ft.Row(spacing=6, wrap=True)
+    search_input = ft.TextField(
+        value=filter_query[0],
+        hint_text="Поиск контрагента...",
+        prefix_icon=ft.Icons.SEARCH,
+        dense=True,
+        width=260,
+        **AppTheme.field_style(dark_mode),
     )
 
-    return [audit_kpi_strip, results_card]
+    def _sync_state() -> None:
+        if state is not None:
+            state.recon_status_filter = filter_status[0]
+            state.recon_search_query = filter_query[0]
+            state.recon_page = current_page[0]
+
+    def _on_page_change(new_page: int) -> None:
+        current_page[0] = new_page
+        _sync_state()
+        _render_in_place()
+        if page is not None and hasattr(page, "update"):
+            page.update()
+
+    def _reset_filters() -> None:
+        filter_status[0] = "all"
+        filter_query[0] = ""
+        current_page[0] = 1
+        search_input.value = ""
+        _sync_state()
+        _render_in_place()
+        if page is not None and hasattr(page, "update"):
+            page.update()
+
+    def _select_status(st_key: str) -> None:
+        filter_status[0] = st_key
+        current_page[0] = 1
+        _sync_state()
+        _render_in_place()
+        if page is not None and hasattr(page, "update"):
+            page.update()
+
+    def _make_chip_select(key: str) -> Callable[[Any], None]:
+        return lambda _e: _select_status(key)
+
+    def _render_in_place() -> None:
+        chips_row.controls = [
+            ft.Chip(
+                label=ft.Text(
+                    lbl,
+                    size=11,
+                    weight=ft.FontWeight.W_600 if filter_status[0] == key else ft.FontWeight.W_400,
+                    color=AppTheme.PRIMARY if filter_status[0] == key else AppTheme.text(dark_mode),
+                ),
+                selected=filter_status[0] == key,
+                selected_color=ft.Colors.with_opacity(0.18, AppTheme.PRIMARY),
+                show_checkmark=False,
+                on_select=_make_chip_select(key),
+            )
+            for key, lbl in _STATUS_FILTERS
+        ]
+        filtered = _filter_recon_rows(results, filter_query[0], filter_status[0])
+        pg = PaginationState(total_items=len(filtered), page_size=25, current_page=current_page[0])
+        if pg.current_page > pg.total_pages:
+            pg.current_page = pg.total_pages
+            current_page[0] = pg.total_pages
+        page_slice = paginate_rows(filtered, page=pg.current_page, page_size=pg.page_size)
+        table_host.content = _build_results_table(page_slice, dark_mode, on_create_alias, _reset_filters)
+        pager_host.content = (
+            build_paginated_grid_controls(pg, _on_page_change) if filtered else ft.Container()
+        )
+
+    def _on_search_change(e: ft.Event[ft.TextField]) -> None:
+        filter_query[0] = e.control.value or ""
+        current_page[0] = 1
+        _sync_state()
+        _render_in_place()
+        if page is not None and hasattr(page, "update"):
+            page.update()
+
+    search_input.on_change = _on_search_change
+    _render_in_place()
+
+    toolbar = ft.Row(
+        controls=[search_input, chips_row],
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        wrap=True,
+    )
+
+    results_card = card_container(
+        content=ft.Column(controls=[toolbar, table_host, pager_host], spacing=10),
+        title=f"Результаты сверки ({len(results)} записей)",
+        icon=cast(str, ft.Icons.CHECKLIST),
+        dark_mode=dark_mode,
+    )
+
+    return [audit_metrics, results_card]

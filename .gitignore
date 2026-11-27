@@ -12,6 +12,8 @@ PROMPT_AI_SVERKA.md
 *.xlsx
 *.xls
 *.xlsb
+.~lock.*
+~$*
 Master_Report.xlsx
 ДИАГ_РСЧ_*.xlsx
 РСЧ/

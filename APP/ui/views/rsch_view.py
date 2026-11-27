@@ -6,10 +6,18 @@ import datetime as _dt
 from pathlib import Path
 from typing import Any, Callable
 import flet as ft
+
 from ui.bridge import BackendBridge
 from ui.components.picker_helpers import get_or_create_file_pickers
+from ui.components.primitives import (
+    empty_state,
+    inline_metric,
+    page_header,
+    primary_button,
+    secondary_button,
+)
 from ui.state import AppState
-from ui.theme import AppTheme, card_container, hotkey_badge, stat_card
+from ui.theme import MONO_FONT, AppTheme, card_container
 
 
 async def _pick_rsch_files_async(file_picker: Any, state: AppState) -> None:
@@ -56,6 +64,7 @@ async def _pick_rsch_dir_async(folder_picker: Any, state: AppState) -> None:
 def _build_source_item_row(
     src: Path,
     sz_kb: float,
+    dark_mode: bool,
     bridge: BackendBridge,
     on_remove: Callable[[Path], None],
 ) -> ft.Control:
@@ -68,12 +77,19 @@ def _build_source_item_row(
                             content=ft.Icon(ft.Icons.TABLE_VIEW, size=15, color=AppTheme.PRIMARY),
                             padding=ft.Padding.all(6),
                             border_radius=6,
-                            bgcolor=ft.Colors.with_opacity(0.1, AppTheme.PRIMARY),
+                            bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
                         ),
                         ft.Column(
                             controls=[
-                                ft.Text(src.name, weight=ft.FontWeight.W_500, size=13),
-                                ft.Text(f"{src.parent}  •  {sz_kb} КБ", size=11, color=ft.Colors.GREY_500),
+                                ft.Text(src.name, weight=ft.FontWeight.W_600, size=13, color=AppTheme.text(dark_mode)),
+                                ft.Text(
+                                    f"{src.parent}  •  {sz_kb} КБ",
+                                    size=11,
+                                    font_family=MONO_FONT,
+                                    color=AppTheme.muted(dark_mode),
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                    max_lines=1,
+                                ),
                             ],
                             spacing=1,
                             expand=True,
@@ -88,14 +104,14 @@ def _build_source_item_row(
                             icon=ft.Icons.FOLDER_OPEN,
                             icon_size=16,
                             tooltip="Показать в проводнике",
-                            on_click=lambda e, path=src: bridge.open_folder(path),
+                            on_click=lambda _e, path=src: bridge.open_folder(path),
                         ),
                         ft.IconButton(
                             icon=ft.Icons.CLOSE,
                             icon_size=16,
                             icon_color=AppTheme.ERROR,
                             tooltip="Удалить из списка",
-                            on_click=lambda e, path=src: on_remove(path),
+                            on_click=lambda _e, path=src: on_remove(path),
                         ),
                     ],
                     spacing=0,
@@ -105,53 +121,26 @@ def _build_source_item_row(
         ),
         padding=ft.Padding.symmetric(horizontal=12, vertical=6),
         border_radius=6,
-        bgcolor=ft.Colors.with_opacity(0.03, ft.Colors.ON_SURFACE),
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.08, ft.Colors.OUTLINE)),
+        bgcolor=AppTheme.surface_alt(dark_mode) if dark_mode else AppTheme.LIGHT_SURFACE_VARIANT,
+        border=ft.Border.all(1, AppTheme.border(dark_mode)),
     )
 
 
-def _build_rsch_empty_dropzone(on_pick_files: Callable[[], None], on_pick_dir: Callable[[], None]) -> ft.Control:
-    return ft.Container(
-        content=ft.Column(
-            controls=[
-                ft.Icon(ft.Icons.UPLOAD_FILE_OUTLINED, size=48, color=ft.Colors.GREY_400),
-                ft.Text("Файлы РСЧ не выбраны", size=15, weight=ft.FontWeight.BOLD),
-                ft.Text(
-                    "Выберите файлы выписок (.xlsx, .xlsb) или укажите всю папку с отчетами",
-                    size=12,
-                    color=ft.Colors.GREY_500,
-                    text_align=ft.TextAlign.CENTER,
-                ),
-                ft.Row(
-                    controls=[
-                        ft.Button(
-                            content="Выбрать файлы Excel",
-                            icon=ft.Icons.FILE_OPEN,
-                            style=ft.ButtonStyle(
-                                color=ft.Colors.WHITE,
-                                bgcolor=AppTheme.PRIMARY,
-                                shape=ft.RoundedRectangleBorder(radius=6),
-                            ),
-                            on_click=lambda e: on_pick_files(),
-                        ),
-                        ft.OutlinedButton(
-                            content="Выбрать папку",
-                            icon=ft.Icons.FOLDER_OPEN,
-                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                            on_click=lambda e: on_pick_dir(),
-                        ),
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=10,
-                ),
-            ],
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=10,
-        ),
-        padding=ft.Padding.symmetric(vertical=40, horizontal=20),
-        border_radius=8,
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.15, ft.Colors.OUTLINE)),
-        bgcolor=ft.Colors.with_opacity(0.02, ft.Colors.ON_SURFACE),
+def _build_rsch_empty_dropzone(
+    dark_mode: bool,
+    on_pick_files: Callable[[], None],
+    on_pick_dir: Callable[[], None],
+) -> ft.Control:
+    return empty_state(
+        ft.Icons.UPLOAD_FILE_OUTLINED,
+        "Источники РСЧ не выбраны",
+        "Выберите банковские выписки (.xlsx, .xlsb, .xlsm) или укажите папку с отчетами.",
+        dark_mode=dark_mode,
+        actions=[
+            primary_button("Выбрать файлы Excel", lambda _e: on_pick_files(), icon=ft.Icons.FILE_OPEN),
+            secondary_button("Выбрать папку", lambda _e: on_pick_dir(), icon=ft.Icons.FOLDER_OPEN),
+        ],
+        vertical_padding=36,
     )
 
 
@@ -171,7 +160,7 @@ def build_rsch_view(
         if hasattr(page, "run_task"):
             page.run_task(_pick_rsch_dir_async, folder_picker, state)
 
-    def _clear_sources(e: ft.Event[ft.TextButton]) -> None:
+    def _clear_sources(_e: ft.Event[ft.TextButton]) -> None:
         state.rsch_sources.clear()
         state.notify()
 
@@ -198,16 +187,32 @@ def build_rsch_view(
             sz = 0
         total_bytes += sz
         sz_kb = round(sz / 1024, 1)
-        source_items.append(_build_source_item_row(src, sz_kb, bridge, _remove_src))
+        source_items.append(_build_source_item_row(src, sz_kb, state.dark_mode, bridge, _remove_src))
 
     total_mb = round(total_bytes / (1024 * 1024), 2)
 
-    kpi_strip = ft.Row(
+    metrics_strip = ft.Row(
         controls=[
-            stat_card("Выбрано источников", len(state.rsch_sources), "Реестры и выписки", ft.Icons.FOLDER_SPECIAL_OUTLINED, width=170),
-            stat_card("Общий объем", f"{total_mb} МБ", f"{round(total_bytes / 1024)} КБ", ft.Icons.DATA_OBJECT_OUTLINED, AppTheme.INFO, width=170),
-            stat_card("Целевая дата", state.target_date.strftime("%d.%m.%Y"), "Лист в итоговом файле", ft.Icons.CALENDAR_MONTH_OUTLINED, AppTheme.SUCCESS, width=170),
-            stat_card("Шаблон РСЧ", "Встроенный", "ГОСТ-разметка", ft.Icons.DESCRIPTION_OUTLINED, ft.Colors.GREY_500, width=170),
+            inline_metric(
+                "Источников",
+                len(state.rsch_sources),
+                icon=ft.Icons.FOLDER_SPECIAL_OUTLINED,
+                dark_mode=state.dark_mode,
+            ),
+            inline_metric(
+                "Объем данных",
+                f"{total_mb} МБ ({round(total_bytes / 1024)} КБ)",
+                icon=ft.Icons.DATA_OBJECT_OUTLINED,
+                color=AppTheme.INFO,
+                dark_mode=state.dark_mode,
+            ),
+            inline_metric(
+                "Целевая дата",
+                state.target_date.strftime("%d.%m.%Y"),
+                icon=ft.Icons.CALENDAR_MONTH_OUTLINED,
+                color=AppTheme.SUCCESS,
+                dark_mode=state.dark_mode,
+            ),
         ],
         spacing=10,
         wrap=True,
@@ -217,54 +222,46 @@ def build_rsch_view(
         controls=[
             ft.Row(
                 controls=[
+                    ft.IconButton(
+                        icon=ft.Icons.CHEVRON_LEFT,
+                        tooltip="Предыдущий день (Alt+←)",
+                        icon_size=18,
+                        on_click=lambda _e: state.step_target_date(-1),
+                    ),
                     ft.OutlinedButton(
                         content=f"Дата: {state.target_date.strftime('%d.%m.%Y')}",
                         icon=ft.Icons.CALENDAR_TODAY,
                         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        on_click=lambda e: page.show_dialog(date_picker),
+                        on_click=lambda _e: page.show_dialog(date_picker),
                     ),
-                    ft.TextButton("Сегодня", on_click=lambda e: state.set_today()),
-                    ft.TextButton("Вчера", on_click=lambda e: state.set_yesterday()),
-                    ft.TextButton("Пятница", on_click=lambda e: state.set_last_friday()),
+                    ft.IconButton(
+                        icon=ft.Icons.CHEVRON_RIGHT,
+                        tooltip="Следующий день (Alt+→)",
+                        icon_size=18,
+                        on_click=lambda _e: state.step_target_date(1),
+                    ),
+                    ft.TextButton("Сегодня", on_click=lambda _e: state.set_today()),
+                    ft.TextButton("Вчера", on_click=lambda _e: state.set_yesterday()),
+                    ft.TextButton("Пятница", on_click=lambda _e: state.set_last_friday()),
                 ],
                 spacing=4,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                wrap=True,
             ),
             ft.Row(
                 controls=[
-                    ft.OutlinedButton(
-                        content="Добавить файлы",
-                        icon=ft.Icons.FILE_OPEN,
-                        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        on_click=lambda e: _pick_files_handler(),
-                    ),
-                    ft.OutlinedButton(
-                        content="Добавить папку",
-                        icon=ft.Icons.FOLDER_OPEN,
-                        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        on_click=lambda e: _pick_dir_handler(),
-                    ),
-                    ft.Button(
-                        content=ft.Row(
-                            controls=[
-                                ft.Icon(ft.Icons.PLAY_ARROW if not state.is_busy else ft.Icons.HOURGLASS_EMPTY, size=16),
-                                ft.Text("Собрать РСЧ" if not state.is_busy else "Сборка...", weight=ft.FontWeight.BOLD),
-                                hotkey_badge("Ctrl+Enter"),
-                            ],
-                            spacing=6,
-                            tight=True,
-                        ),
-                        style=ft.ButtonStyle(
-                            color=ft.Colors.WHITE,
-                            bgcolor=AppTheme.PRIMARY,
-                            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
-                            shape=ft.RoundedRectangleBorder(radius=6),
-                        ),
+                    secondary_button("Добавить файлы", lambda _e: _pick_files_handler(), icon=ft.Icons.FILE_OPEN),
+                    secondary_button("Добавить папку", lambda _e: _pick_dir_handler(), icon=ft.Icons.FOLDER_OPEN),
+                    primary_button(
+                        "Собрать РСЧ" if not state.is_busy else "Сборка...",
+                        on_click=lambda _e: bridge.run_rsch(state.rsch_sources),
+                        icon=ft.Icons.PLAY_ARROW if not state.is_busy else ft.Icons.HOURGLASS_EMPTY,
+                        hotkey="Ctrl+Enter",
                         disabled=state.is_busy or len(state.rsch_sources) == 0,
-                        on_click=lambda e: bridge.run_rsch(state.rsch_sources),
                     ),
                 ],
                 spacing=8,
+                wrap=True,
             ),
         ],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -272,18 +269,26 @@ def build_rsch_view(
     )
 
     if len(state.rsch_sources) == 0:
-        file_list_content = _build_rsch_empty_dropzone(_pick_files_handler, _pick_dir_handler)
+        file_list_content: ft.Control = _build_rsch_empty_dropzone(
+            state.dark_mode, _pick_files_handler, _pick_dir_handler
+        )
     else:
         file_list_content = ft.Column(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Text(f"Выбранные файлы ({len(state.rsch_sources)} шт. • {total_mb} МБ):", size=12, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            f"Выбранные файлы ({len(state.rsch_sources)} шт.  •  {total_mb} МБ):",
+                            size=12,
+                            weight=ft.FontWeight.W_600,
+                            font_family=MONO_FONT,
+                            color=AppTheme.text(state.dark_mode),
+                        ),
                         ft.TextButton("Очистить список", icon=ft.Icons.CLEAR_ALL, on_click=_clear_sources),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
-                ft.Container(content=ft.ListView(controls=source_items, spacing=4, expand=True), height=280),
+                ft.Container(content=ft.ListView(controls=source_items, spacing=5, expand=True), height=300),
             ],
             spacing=8,
         )
@@ -292,7 +297,7 @@ def build_rsch_view(
         content=ft.Column(
             controls=[
                 action_row,
-                ft.Divider(height=1, color=ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE)),
+                ft.Divider(height=1, color=AppTheme.divider(state.dark_mode)),
                 file_list_content,
             ],
             spacing=10,
@@ -300,10 +305,19 @@ def build_rsch_view(
         title="Параметры и источники отчета РСЧ",
         icon=ft.Icons.ACCOUNT_BALANCE,
         subtitle="Сбор данных по расчетным счетам из выписок банков и реестров",
+        dark_mode=state.dark_mode,
     )
 
     return ft.Column(
-        controls=[kpi_strip, sources_card],
+        controls=[
+            page_header(
+                "Выписки РСЧ",
+                "Сбор и нормализация банковских выписок в единый реестр",
+                dark_mode=state.dark_mode,
+            ),
+            metrics_strip,
+            sources_card,
+        ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,
         expand=True,

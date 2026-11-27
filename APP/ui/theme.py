@@ -1,120 +1,252 @@
 """Modern Swiss Financial Terminal Design System for Master-Report UI.
 
 Principles:
-- Swiss Modernist aesthetics: extreme clarity, restrained typography, crisp grid.
-- Eye-friendly: zero harsh glare, low-fatigue slate backgrounds.
-- High-utility financial components: tabular numbers, semantic status badges, zebra tables.
+- Swiss Modernist aesthetics: extreme clarity, restrained typography, crisp hairline grid.
+- Eye-friendly: zero harsh glare, AA-compliant slate surfaces and muted tones.
+- High-utility financial components: tabular monospace figures, semantic pills, zebra tables.
 """
 
 from __future__ import annotations
 
-from typing import Optional, cast
+from typing import Any, Optional, cast
 import flet as ft
+
+MONO_FONT = "Consolas"
+SANS_FONT = "Segoe UI"
 
 
 def _as_icon(name: str | ft.IconData) -> ft.IconData:
-    """Flet принимает строковые имена иконок в рантайме; стабы требуют IconData."""
+    """Flet accepts icon values dynamically at runtime; stubs expect IconData."""
     return cast(ft.IconData, name)
 
 
 class AppTheme:
     """Refined Swiss Financial Terminal design tokens and color palette."""
 
-    # Primary Branding (Royal Blue / Indigo - crisp, authoritative, non-distracting)
-    PRIMARY = "#3b82f6"  # Blue 500
-    PRIMARY_HOVER = "#2563eb"  # Blue 600
-    PRIMARY_CONTAINER = "#1e293b"  # Deep Slate Container
-    PRIMARY_LIGHT = "#dbeafe"  # Blue 100
-    SECONDARY = "#0ea5e9"  # Sky 500
-    ACCENT = "#10b981"  # Emerald 500
+    # Primary Branding (Royal Blue / Indigo - crisp, authoritative, restrained)
+    PRIMARY = "#3b82f6"
+    PRIMARY_HOVER = "#2563eb"
+    PRIMARY_CONTAINER = "#1e293b"
+    PRIMARY_LIGHT = "#dbeafe"
+    SECONDARY = "#0ea5e9"
+    ACCENT = "#10b981"
 
-    # Semantic Status Colors (Accounting grade - soft, high-contrast, not neon)
-    SUCCESS = "#10b981"  # Emerald 500
-    SUCCESS_BG = "#dcfce7"  # Green 100
-    SUCCESS_DARK_BG = "#064e3b"  # Dark Green 900
-    SUCCESS_DARK_FG = "#a7f3d0"  # Light Green 200
+    # Semantic Status Colors (Accounting grade - soft, high-contrast, non-neon)
+    SUCCESS = "#10b981"
+    SUCCESS_BG = "#dcfce7"
+    SUCCESS_DARK_BG = "#064e3b"
+    SUCCESS_DARK_FG = "#a7f3d0"
 
-    WARNING = "#f59e0b"  # Amber 500
-    WARNING_BG = "#fef9c3"  # Amber 100
-    WARNING_DARK_BG = "#78350f"  # Dark Amber 900
-    WARNING_DARK_FG = "#fde68a"  # Light Amber 200
+    WARNING = "#f59e0b"
+    WARNING_BG = "#fef9c3"
+    WARNING_DARK_BG = "#78350f"
+    WARNING_DARK_FG = "#fde68a"
 
-    ERROR = "#f43f5e"  # Rose 500
-    ERROR_BG = "#fee2e2"  # Red 100
-    ERROR_DARK_BG = "#7f1d1d"  # Dark Red 900
-    ERROR_DARK_FG = "#fecaca"  # Light Red 200
+    ERROR = "#f43f5e"
+    ERROR_BG = "#fee2e2"
+    ERROR_DARK_BG = "#7f1d1d"
+    ERROR_DARK_FG = "#fecaca"
 
-    INFO = "#0284c7"  # Sky 600
-    INFO_BG = "#e0f2fe"  # Sky 100
+    INFO = "#0284c7"
+    INFO_BG = "#e0f2fe"
 
     # Light Theme (Swiss Terminal Light: Clean Slate / Soft Ice Gray)
-    LIGHT_BG = "#f8fafc"  # Slate 50 — zero eye strain, not blinding white
-    LIGHT_SURFACE = "#ffffff"  # Crisp pure white cards
-    LIGHT_SURFACE_VARIANT = "#f1f5f9"  # Slate 100 for zebra rows & inputs
-    LIGHT_TEXT = "#0f172a"  # Slate 900 — maximum contrast & readability
-    LIGHT_MUTED = "#64748b"  # Slate 500 — secondary annotations
-    LIGHT_BORDER = "#e2e8f0"  # Slate 200 — subtle, hairline boundaries
+    LIGHT_BG = "#f8fafc"
+    LIGHT_RAIL = "#f1f5f9"
+    LIGHT_SURFACE = "#ffffff"
+    LIGHT_SURFACE_VARIANT = "#f1f5f9"
+    LIGHT_TEXT = "#0f172a"
+    LIGHT_MUTED = "#475569"
+    LIGHT_BORDER = "#e2e8f0"
+    LIGHT_DIVIDER = "#e2e8f0"
     LIGHT_HOVER = "#f8fafc"
 
-    # Dark Theme (Deep Charcoal Focus: Slate 950 — zero harsh blue glow)
-    DARK_BG = "#0b0f19"  # Dark Slate 950
-    DARK_SURFACE = "#111827"  # Gray 900 cards
-    DARK_SURFACE_VARIANT = "#1e293b"  # Slate 800 inputs & zebra
-    DARK_TEXT = "#f8fafc"  # Slate 50 crisp typography
-    DARK_MUTED = "#94a3b8"  # Slate 400 secondary text
-    DARK_BORDER = "#1f2937"  # Gray 800 hairline borders
+    # Dark Theme (Deep Charcoal Focus: Slate 950 - zero blue glare)
+    DARK_BG = "#0b0f19"
+    DARK_RAIL = "#0f1524"
+    DARK_SURFACE = "#111827"
+    DARK_SURFACE_VARIANT = "#1e293b"
+    DARK_TEXT = "#f8fafc"
+    DARK_MUTED = "#94a3b8"
+    DARK_BORDER = "#1e293b"
+    DARK_DIVIDER = "#1e293b"
     DARK_HOVER = "#1f293d"
 
     # Universal aliases
-    TEXT_MUTED = "#64748b"  # Slate 500
-    BORDER = "#e2e8f0"  # Slate 200
+    TEXT_MUTED = "#64748b"
+    BORDER = "#e2e8f0"
+
+    @classmethod
+    def canvas(cls, dark_mode: bool) -> str:
+        return cls.DARK_BG if dark_mode else cls.LIGHT_BG
+
+    @classmethod
+    def rail_bg(cls, dark_mode: bool) -> str:
+        return cls.DARK_RAIL if dark_mode else cls.LIGHT_RAIL
+
+    @classmethod
+    def surface(cls, dark_mode: bool) -> str:
+        return cls.DARK_SURFACE if dark_mode else cls.LIGHT_SURFACE
+
+    @classmethod
+    def surface_alt(cls, dark_mode: bool) -> str:
+        return cls.DARK_SURFACE_VARIANT if dark_mode else cls.LIGHT_SURFACE_VARIANT
+
+    @classmethod
+    def border(cls, dark_mode: bool) -> str:
+        return cls.DARK_BORDER if dark_mode else cls.LIGHT_BORDER
+
+    @classmethod
+    def divider(cls, dark_mode: bool) -> str:
+        return cls.DARK_DIVIDER if dark_mode else cls.LIGHT_DIVIDER
+
+    @classmethod
+    def text(cls, dark_mode: bool) -> str:
+        return cls.DARK_TEXT if dark_mode else cls.LIGHT_TEXT
+
+    @classmethod
+    def muted(cls, dark_mode: bool) -> str:
+        return cls.DARK_MUTED if dark_mode else cls.LIGHT_MUTED
+
+    @classmethod
+    def input_border(cls, dark_mode: bool) -> str:
+        return "#334155" if dark_mode else "#cbd5e1"
+
+    @classmethod
+    def field_style(cls, dark_mode: bool) -> dict[str, Any]:
+        return {
+            "color": cls.text(dark_mode),
+            "border_color": cls.input_border(dark_mode),
+            "focused_border_color": cls.PRIMARY,
+            "border_radius": 6,
+            "hint_style": ft.TextStyle(color=cls.muted(dark_mode), font_family=SANS_FONT),
+            "label_style": ft.TextStyle(color=cls.muted(dark_mode), font_family=SANS_FONT),
+        }
+
+    @classmethod
+    def dropdown_style(cls, dark_mode: bool) -> dict[str, Any]:
+        return {
+            "color": cls.text(dark_mode),
+            "bgcolor": cls.surface(dark_mode),
+            "border_color": cls.input_border(dark_mode),
+            "focused_border_color": cls.PRIMARY,
+            "border_radius": 6,
+            "text_style": ft.TextStyle(color=cls.text(dark_mode), font_family=SANS_FONT, size=13),
+            "label_style": ft.TextStyle(color=cls.muted(dark_mode), font_family=SANS_FONT),
+            "hint_style": ft.TextStyle(color=cls.muted(dark_mode), font_family=SANS_FONT),
+        }
+
+    @classmethod
+    def _build_theme(cls, dark_mode: bool) -> ft.Theme:
+        text_col = cls.DARK_TEXT if dark_mode else cls.LIGHT_TEXT
+        muted_col = cls.DARK_MUTED if dark_mode else cls.LIGHT_MUTED
+        surface_col = cls.DARK_SURFACE if dark_mode else cls.LIGHT_SURFACE
+        variant_col = cls.DARK_SURFACE_VARIANT if dark_mode else cls.LIGHT_SURFACE_VARIANT
+        border_col = cls.DARK_BORDER if dark_mode else cls.LIGHT_BORDER
+        divider_col = cls.DARK_DIVIDER if dark_mode else cls.LIGHT_DIVIDER
+
+        scrollbar = ft.ScrollbarTheme(
+            thumb_visibility=True,
+            thickness=6,
+            radius=6,
+            interactive=True,
+            thumb_color=cls.DARK_SURFACE_VARIANT if dark_mode else "#cbd5e1",
+        )
+        base_style = ft.TextStyle(color=text_col, font_family=SANS_FONT)
+        text_theme = ft.TextTheme(
+            body_large=base_style,
+            body_medium=base_style,
+            body_small=ft.TextStyle(color=muted_col, font_family=SANS_FONT),
+            title_large=ft.TextStyle(color=text_col, font_family=SANS_FONT, weight=ft.FontWeight.BOLD),
+            title_medium=ft.TextStyle(color=text_col, font_family=SANS_FONT, weight=ft.FontWeight.W_600),
+            title_small=ft.TextStyle(color=text_col, font_family=SANS_FONT, weight=ft.FontWeight.W_600),
+            label_large=ft.TextStyle(color=text_col, font_family=SANS_FONT, weight=ft.FontWeight.W_600),
+            label_medium=base_style,
+            label_small=ft.TextStyle(color=muted_col, font_family=SANS_FONT),
+        )
+        data_table_theme = ft.DataTableTheme(
+            heading_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=12, weight=ft.FontWeight.BOLD),
+            data_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=13),
+            divider_thickness=1,
+        )
+        segmented_theme = ft.SegmentedButtonTheme(
+            style=ft.ButtonStyle(
+                color=text_col,
+                shape=ft.RoundedRectangleBorder(radius=6),
+            )
+        )
+        nav_rail_theme = ft.NavigationRailTheme(
+            bgcolor=cls.rail_bg(dark_mode),
+            indicator_color=ft.Colors.with_opacity(0.14, cls.PRIMARY),
+            selected_label_text_style=ft.TextStyle(color=cls.PRIMARY, font_family=SANS_FONT, weight=ft.FontWeight.W_600, size=13),
+            unselected_label_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=13),
+        )
+        outlined_theme = ft.OutlinedButtonTheme(
+            style=ft.ButtonStyle(
+                color=text_col,
+                side=ft.BorderSide(1, cls.input_border(dark_mode)),
+                shape=ft.RoundedRectangleBorder(radius=6),
+            )
+        )
+        text_btn_theme = ft.TextButtonTheme(
+            style=ft.ButtonStyle(color=cls.PRIMARY)
+        )
+        dropdown_theme = ft.DropdownTheme(
+            text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=13)
+        )
+        chip_theme = ft.ChipTheme(
+            bgcolor=cls.rail_bg(dark_mode),
+            selected_color=ft.Colors.with_opacity(0.18, cls.PRIMARY),
+            label_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=11),
+            border_side=ft.BorderSide(1, border_col),
+        )
+        dialog_theme = ft.DialogTheme(
+            bgcolor=surface_col,
+            title_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=15, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=text_col, font_family=SANS_FONT, size=13),
+        )
+        return ft.Theme(
+            font_family=SANS_FONT,
+            color_scheme=ft.ColorScheme(
+                primary=cls.PRIMARY,
+                primary_container=cls.PRIMARY_CONTAINER,
+                secondary=cls.SECONDARY,
+                surface=surface_col,
+                surface_container=variant_col,
+                error=cls.ERROR,
+                on_primary="#ffffff",
+                on_surface=text_col,
+                on_surface_variant=muted_col,
+                outline=border_col,
+                outline_variant=divider_col,
+            ),
+            card_bgcolor=surface_col,
+            scaffold_bgcolor=cls.canvas(dark_mode),
+            divider_color=divider_col,
+            hint_color=muted_col,
+            text_theme=text_theme,
+            data_table_theme=data_table_theme,
+            segmented_button_theme=segmented_theme,
+            navigation_rail_theme=nav_rail_theme,
+            outlined_button_theme=outlined_theme,
+            text_button_theme=text_btn_theme,
+            dropdown_theme=dropdown_theme,
+            chip_theme=chip_theme,
+            dialog_theme=dialog_theme,
+            scrollbar_theme=scrollbar,
+            visual_density=ft.VisualDensity.COMPACT,
+        )
 
     @classmethod
     def apply_to_page(cls, page: ft.Page, dark_mode: bool = False) -> None:
-        """Apply the Swiss Financial Terminal theme to the Flet Page."""
+        """Apply the Swiss Financial Terminal theme (including explicit dark_theme) to Page."""
         page.theme_mode = ft.ThemeMode.DARK if dark_mode else ft.ThemeMode.LIGHT
-        page.fonts = {
-            "Inter": "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap",
-            "JetBrains Mono": "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap",
-        }
-
-        if dark_mode:
-            page.bgcolor = cls.DARK_BG
-            page.theme = ft.Theme(
-                font_family="Segoe UI, Inter, sans-serif",
-                color_scheme=ft.ColorScheme(
-                    primary=cls.PRIMARY,
-                    primary_container=cls.PRIMARY_CONTAINER,
-                    secondary=cls.SECONDARY,
-                    surface=cls.DARK_SURFACE,
-                    surface_container=cls.DARK_SURFACE_VARIANT,
-                    error=cls.ERROR,
-                    on_primary="#ffffff",
-                    on_surface=cls.DARK_TEXT,
-                    outline=cls.DARK_BORDER,
-                ),
-                visual_density=ft.VisualDensity.COMPACT,
-            )
-        else:
-            page.bgcolor = cls.LIGHT_BG
-            page.theme = ft.Theme(
-                font_family="Segoe UI, Inter, sans-serif",
-                color_scheme=ft.ColorScheme(
-                    primary=cls.PRIMARY,
-                    primary_container=cls.PRIMARY_CONTAINER,
-                    secondary=cls.SECONDARY,
-                    surface=cls.LIGHT_SURFACE,
-                    surface_container=cls.LIGHT_SURFACE_VARIANT,
-                    error=cls.ERROR,
-                    on_primary="#ffffff",
-                    on_surface=cls.LIGHT_TEXT,
-                    outline=cls.LIGHT_BORDER,
-                ),
-                visual_density=ft.VisualDensity.COMPACT,
-            )
-
-
-# ── Financial UI Helper Components ──────────────────────────────────────────
+        page.theme_animation_style = ft.AnimationStyle.no_animation()
+        page.bgcolor = cls.canvas(dark_mode)
+        dark_theme = cls._build_theme(True)
+        light_theme = cls._build_theme(False)
+        page.dark_theme = dark_theme
+        page.theme = dark_theme if dark_mode else light_theme
 
 
 def card_container(
@@ -125,20 +257,23 @@ def card_container(
     actions: Optional[list[ft.Control]] = None,
     expand: bool = False,
     padding: int = 16,
+    dark_mode: bool = False,
 ) -> ft.Container:
-    """Wrap content in a polished card with hairline border and header."""
+    """Wrap content in a crisp surface card with hairline border and optional header."""
     header_controls: list[ft.Control] = []
     if icon:
         header_controls.append(
             ft.Container(
-                content=ft.Icon(_as_icon(icon), size=16, color=AppTheme.PRIMARY),
+                content=ft.Icon(_as_icon(icon), size=15, color=AppTheme.PRIMARY),
                 padding=ft.Padding.all(6),
                 border_radius=6,
-                bgcolor=ft.Colors.with_opacity(0.1, AppTheme.PRIMARY),
+                bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
             )
         )
     if title:
-        header_controls.append(ft.Text(title, size=14, weight=ft.FontWeight.W_600))
+        header_controls.append(
+            ft.Text(title, size=14, weight=ft.FontWeight.W_600, color=AppTheme.text(dark_mode))
+        )
 
     header_row = None
     if header_controls or actions:
@@ -166,13 +301,11 @@ def card_container(
         if subtitle:
             card_items.append(
                 ft.Container(
-                    content=ft.Text(subtitle, size=12, color=ft.Colors.GREY_500),
+                    content=ft.Text(subtitle, size=12, color=AppTheme.muted(dark_mode)),
                     padding=ft.Padding.only(left=2, top=-4),
                 )
             )
-        card_items.append(
-            ft.Divider(height=1, color=ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE))
-        )
+        card_items.append(ft.Divider(height=1, color=AppTheme.divider(dark_mode)))
 
     card_items.append(content)
 
@@ -180,8 +313,8 @@ def card_container(
         content=ft.Column(controls=card_items, spacing=10, expand=expand),
         padding=padding,
         border_radius=10,
-        bgcolor=ft.Colors.SURFACE,
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.12, ft.Colors.OUTLINE)),
+        bgcolor=AppTheme.surface(dark_mode),
+        border=ft.Border.all(1, AppTheme.border(dark_mode)),
         expand=expand,
     )
 
@@ -267,8 +400,9 @@ def stat_card(
     icon: str | ft.IconData | None = None,
     color: Optional[str] = None,
     width: Optional[int] = None,
+    dark_mode: bool = False,
 ) -> ft.Container:
-    """Render a KPI metric tile."""
+    """Render a restrained KPI metric tile with tabular numerals."""
     accent_color = color or AppTheme.PRIMARY
     val_str = str(value)
     val_size = 20
@@ -283,7 +417,7 @@ def stat_card(
                 ft.Row(
                     controls=[
                         ft.Text(
-                            title, size=12, weight=ft.FontWeight.W_500, color=ft.Colors.GREY_500
+                            title, size=12, weight=ft.FontWeight.W_500, color=AppTheme.muted(dark_mode)
                         ),
                         ft.Icon(_as_icon(icon), size=16, color=accent_color)
                         if icon
@@ -295,10 +429,11 @@ def stat_card(
                     val_str,
                     size=val_size,
                     weight=ft.FontWeight.BOLD,
-                    font_family="JetBrains Mono, Segoe UI, sans-serif",
+                    font_family=MONO_FONT,
+                    color=AppTheme.text(dark_mode),
                     no_wrap=True,
                 ),
-                ft.Text(subtitle or "", size=11, color=ft.Colors.GREY_500, no_wrap=True)
+                ft.Text(subtitle or "", size=11, color=AppTheme.muted(dark_mode), no_wrap=True)
                 if subtitle
                 else ft.Container(height=0),
             ],
@@ -306,18 +441,26 @@ def stat_card(
         ),
         padding=ft.Padding.all(14),
         border_radius=8,
-        bgcolor=ft.Colors.SURFACE,
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.12, ft.Colors.OUTLINE)),
+        bgcolor=AppTheme.surface(dark_mode),
+        border=ft.Border.all(1, AppTheme.border(dark_mode)),
         width=width,
     )
 
 
-def hotkey_badge(key_text: str) -> ft.Container:
-    """Render a clean keyboard shortcut hint chip."""
+def hotkey_badge(key_text: str, on_primary: bool = False) -> ft.Container:
+    """Render a clean keyboard shortcut hint chip (with high-contrast white variant for CTAs)."""
+    if on_primary:
+        return ft.Container(
+            content=ft.Text(key_text, size=10, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE),
+            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+            border_radius=4,
+            bgcolor=ft.Colors.with_opacity(0.20, ft.Colors.WHITE),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, ft.Colors.WHITE)),
+        )
     return ft.Container(
         content=ft.Text(key_text, size=10, weight=ft.FontWeight.BOLD, color=AppTheme.PRIMARY),
         padding=ft.Padding.symmetric(horizontal=6, vertical=2),
         border_radius=4,
-        bgcolor=ft.Colors.with_opacity(0.08, AppTheme.PRIMARY),
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.15, AppTheme.PRIMARY)),
+        bgcolor=ft.Colors.with_opacity(0.10, AppTheme.PRIMARY),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.22, AppTheme.PRIMARY)),
     )

@@ -7,13 +7,24 @@ import flet as ft
 from ui.state import AppState
 from ui.theme import AppTheme
 
+NAV_SECTIONS: tuple[str, ...] = (
+    "Сводка",
+    "Выписки РСЧ",
+    "Сверка",
+    "Таблицы",
+    "Сотрудники",
+    "Синонимы",
+    "Настройки",
+    "Диагностика",
+)
+
 
 def build_sidebar(
     state: AppState,
     on_nav_change: Callable[[int], None],
+    extended: bool = True,
 ) -> ft.NavigationRail:
-    """Build the clean vertical navigation rail."""
-
+    """Build the restrained vertical navigation rail (responsive compact/extended)."""
     destinations = [
         ft.NavigationRailDestination(
             icon=ft.Icons.TABLE_CHART_OUTLINED,
@@ -23,7 +34,7 @@ def build_sidebar(
         ft.NavigationRailDestination(
             icon=ft.Icons.ACCOUNT_BALANCE_OUTLINED,
             selected_icon=ft.Icons.ACCOUNT_BALANCE,
-            label="РСЧ",
+            label="Выписки РСЧ",
         ),
         ft.NavigationRailDestination(
             icon=ft.Icons.DIFFERENCE_OUTLINED,
@@ -31,9 +42,9 @@ def build_sidebar(
             label="Сверка",
         ),
         ft.NavigationRailDestination(
-            icon=ft.Icons.AUTO_AWESOME_OUTLINED,
-            selected_icon=ft.Icons.AUTO_AWESOME,
-            label="Универсальный сверщик",
+            icon=ft.Icons.COMPARE_ARROWS_OUTLINED,
+            selected_icon=ft.Icons.COMPARE_ARROWS,
+            label="Таблицы",
         ),
         ft.NavigationRailDestination(
             icon=ft.Icons.BADGE_OUTLINED,
@@ -53,18 +64,30 @@ def build_sidebar(
         ft.NavigationRailDestination(
             icon=ft.Icons.TERMINAL_OUTLINED,
             selected_icon=ft.Icons.TERMINAL,
-            label="Логи / Диагностика",
+            label="Диагностика",
         ),
     ]
 
+    # Flutter NavigationRail forbids extended=True together with label_type != NONE.
+    label_type = (
+        ft.NavigationRailLabelType.NONE if extended else ft.NavigationRailLabelType.ALL
+    )
+
     return ft.NavigationRail(
         selected_index=state.active_nav_index,
-        label_type=ft.NavigationRailLabelType.ALL,
-        min_width=92,
-        min_extended_width=180,
+        extended=extended,
+        label_type=label_type,
+        min_width=80,
+        min_extended_width=196,
         destinations=destinations,
         on_change=lambda e: on_nav_change(e.control.selected_index),
-        bgcolor=ft.Colors.SURFACE,
-        indicator_color=ft.Colors.with_opacity(0.12, AppTheme.PRIMARY),
-        indicator_shape=ft.RoundedRectangleBorder(radius=8),
+        bgcolor=AppTheme.rail_bg(state.dark_mode),
+        indicator_color=ft.Colors.with_opacity(0.14, AppTheme.PRIMARY),
+        indicator_shape=ft.RoundedRectangleBorder(radius=6),
+        selected_label_text_style=ft.TextStyle(
+            color=AppTheme.PRIMARY, weight=ft.FontWeight.W_600, size=13
+        ),
+        unselected_label_text_style=ft.TextStyle(
+            color=AppTheme.text(state.dark_mode), size=13
+        ),
     )

@@ -1,8 +1,4 @@
-"""Universal Table Mapper & Multi-Source Reconciliation View.
-
-Provides interactive mapping between ANY two tabular files (Excel / CSV).
-Allows e-commerce (Wildberries / Ozon vs 1C), bank vs invoices, inventory vs ledger.
-"""
+"""Universal Table Mapper & Multi-Source Reconciliation View."""
 
 from __future__ import annotations
 
@@ -14,8 +10,9 @@ import flet as ft
 from core.services.pipelines import TableSourceSpec
 from ui.bridge import BackendBridge
 from ui.components.picker_helpers import get_or_create_file_pickers
+from ui.components.primitives import page_header, primary_button
 from ui.state import AppState
-from ui.theme import AppTheme, card_container, hotkey_badge
+from ui.theme import AppTheme, card_container
 from ui.views.universal_mapper_components import (
     MapperSideControls,
     build_file_card,
@@ -118,17 +115,59 @@ async def _pick_table_file_async(
         state.show_toast(f"Ошибка чтения Файла {slot_label}: {ex}", "error")
 
 
+_PRESET_RULES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
+    "Wildberries vs 1С": ("1.00", ("контрагент", "покупатель", "получатель", "wb", "артикул"), ("итого", "к перечислению", "сумма", "приход")),
+    "Ozon vs 1С": ("1.00", ("контрагент", "покупатель", "отправление", "ozon"), ("начислено", "итого", "сумма")),
+    "Банковская выписка": ("0.00", ("плательщик", "получатель", "контрагент", "клиент"), ("приход", "дебет", "кредит", "сумма")),
+    "Автоопределение": ("0.00", ("контрагент", "наименование", "клиент", "название"), ("сумма", "итого", "amount")),
+}
+
+
+def _find_matching_header(headers: list[str], keywords: tuple[str, ...]) -> str | None:
+    for kw in keywords:
+        for hdr in headers:
+            if kw in hdr.lower():
+                return hdr
+    return None
+
+
 def _apply_preset_to_sides(
     page: ft.Page,
     state: AppState,
     bridge: BackendBridge,
     sides: tuple[MapperSideControls, MapperSideControls],
     preset_name: str,
+    tolerance_input: ft.TextField | None = None,
 ) -> None:
-    state.show_toast(f"Применен пресет: {preset_name}", "info")
+    tol_default, name_hints, amt_hints = _PRESET_RULES.get(
+        preset_name, ("0.00", ("контрагент", "наименование"), ("сумма", "итого"))
+    )
+    state.universal_tolerance = tol_default
+    if tolerance_input is not None:
+        tolerance_input.value = tol_default
+
     for side in sides:
-        if side.path_ref[0]:
+        if side.path_ref[0] and side.path_ref[0].exists():
             _apply_file_inspection(state, bridge, side, side.path_ref[0], side.sheet_dd.value)
+        if not side.headers_list:
+            continue
+        preset_map: dict[str, str | None] = {
+            "name_col": _find_matching_header(side.headers_list, name_hints),
+            "amount_col": _find_matching_header(side.headers_list, amt_hints),
+            "id_col": _find_matching_header(side.headers_list, ("id", "номер", "инн", "артикул")),
+            "date_col": _find_matching_header(side.headers_list, ("дата", "date", "период")),
+        }
+        populate_dropdowns(
+            side.headers_list,
+            side.col_name_dd,
+            side.col_amt_dd,
+            side.col_id_dd,
+            side.col_date_dd,
+            preset_map,
+        )
+        sync_universal_state(state, side)
+
+    state.show_toast(f"Применен пресет: {preset_name} (допуск {tol_default} ₽)", "info")
     page.update()
 
 
@@ -185,17 +224,18 @@ def build_universal_mapper_view(
     _wire_side_events(page, state, bridge, side_b)
 
     tolerance_input = ft.TextField(
-        label="Допустимая погрешность (₽)",
+        label="Погрешность суммы (₽)",
         value=state.universal_tolerance or "0.00",
         dense=True,
-        width=180,
+        width=240,
         prefix_icon=ft.Icons.TUNE,
         on_change=lambda e: setattr(state, "universal_tolerance", str(e.control.value or "0.00")),
+        **AppTheme.field_style(state.dark_mode),
     )
 
     card_a = build_file_card(
-        title="1. Исходная таблица (Файл А)",
-        subtitle="Загрузите реестр продаж, 1С, Wildberries, склад или банк",
+        title="Исходная таблица (Файл А)",
+        subtitle="Реестр продаж, 1С, маркетплейс или банк",
         btn_text="Выбрать Файл А",
         icon=ft.Icons.FILE_PRESENT,
         on_pick=lambda: page.run_task(
@@ -204,10 +244,11 @@ def build_universal_mapper_view(
         if hasattr(page, "run_task")
         else None,
         side=side_a,
+        dark_mode=state.dark_mode,
     )
     card_b = build_file_card(
-        title="2. Контрольная таблица (Файл Б)",
-        subtitle="Загрузите выписку банка, платежи Ozon, акт сверки или накладные",
+        title="Контрольная таблица (Файл Б)",
+        subtitle="Выписка банка, платежи, акт сверки или накладные",
         btn_text="Выбрать Файл Б",
         icon=ft.Icons.FACT_CHECK,
         on_pick=lambda: page.run_task(
@@ -216,27 +257,16 @@ def build_universal_mapper_view(
         if hasattr(page, "run_task")
         else None,
         side=side_b,
+        dark_mode=state.dark_mode,
     )
 
-    run_btn = ft.Button(
-        content=ft.Row(
-            controls=[
-                ft.Icon(ft.Icons.PLAY_ARROW, size=18),
-                ft.Text("Запустить сопоставление таблиц", weight=ft.FontWeight.BOLD),
-                hotkey_badge("Ctrl+Enter"),
-            ],
-            spacing=6,
-            tight=True,
-        ),
-        style=ft.ButtonStyle(
-            color=ft.Colors.WHITE,
-            bgcolor=AppTheme.PRIMARY,
-            padding=ft.Padding.symmetric(horizontal=20, vertical=12),
-            shape=ft.RoundedRectangleBorder(radius=6),
-        ),
+    run_btn = primary_button(
+        "Запустить сопоставление" if not state.is_busy else "Сопоставление...",
         on_click=lambda _e: _run_mapper_reconciliation(
             state, bridge, side_a, side_b, tolerance_input
         ),
+        icon=ft.Icons.PLAY_ARROW if not state.is_busy else ft.Icons.HOURGLASS_EMPTY,
+        hotkey="Ctrl+Enter",
         disabled=state.is_busy,
     )
 
@@ -245,29 +275,50 @@ def build_universal_mapper_view(
             controls=[
                 build_preset_toolbar(
                     lambda preset: _apply_preset_to_sides(
-                        page, state, bridge, (side_a, side_b), preset
-                    )
+                        page, state, bridge, (side_a, side_b), preset, tolerance_input
+                    ),
+                    dark_mode=state.dark_mode,
                 ),
-                ft.Divider(height=1, color=ft.Colors.with_opacity(0.08, ft.Colors.ON_SURFACE)),
+                ft.Divider(height=1, color=AppTheme.divider(state.dark_mode)),
                 ft.Row(
                     controls=[tolerance_input, run_btn],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    wrap=True,
                 ),
             ],
             spacing=10,
         ),
-        title="3. Настройки сопоставления и запуск",
-        subtitle="Алгоритм автоматически сопоставит суммы, артикулы и нечеткие названия компаний",
+        title="Настройки сопоставления и запуск",
+        subtitle="Сопоставление сумм, артикулов и нечетких названий компаний",
         icon=ft.Icons.SETTINGS_APPLICATIONS,
+        dark_mode=state.dark_mode,
+    )
+
+    # Keep exact view.controls indices [0]=header+KPIs, [1]=cards_row, [2]=actions_card, [3]=preview.
+    top_band = ft.Column(
+        controls=[
+            page_header(
+                "Универсальный сверщик таблиц",
+                "Сопоставление произвольных Excel и CSV файлов без привязки к шаблону",
+                dark_mode=state.dark_mode,
+            ),
+            build_kpi_strip(state.universal_last_result, dark_mode=state.dark_mode),
+        ],
+        spacing=10,
     )
 
     layout_controls: list[ft.Control] = [
-        build_kpi_strip(state.universal_last_result),
+        top_band,
         ft.Row(controls=[card_a, card_b], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
         actions_card,
     ]
-    results_card = build_results_preview_card(state.universal_last_result, dark_mode=state.dark_mode)
+    results_card = build_results_preview_card(
+        state.universal_last_result,
+        dark_mode=state.dark_mode,
+        state=state,
+        page=page,
+    )
     if results_card:
         layout_controls.append(results_card)
 

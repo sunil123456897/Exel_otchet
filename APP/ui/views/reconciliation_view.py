@@ -6,10 +6,12 @@ import datetime as _dt
 from pathlib import Path
 from typing import Any, Callable, cast
 import flet as ft
+
 from ui.bridge import BackendBridge
 from ui.components.picker_helpers import get_or_create_file_pickers
+from ui.components.primitives import page_header, primary_button, secondary_button
 from ui.state import AppState
-from ui.theme import AppTheme, card_container, hotkey_badge, status_badge
+from ui.theme import MONO_FONT, AppTheme, card_container, status_badge
 from ui.views.reconciliation_components import (
     build_reconciliation_kpi_strip,
     build_reconciliation_ref_card,
@@ -66,15 +68,21 @@ def _execute_reconciliation(
 
 def _build_file_picker_row(
     title: str,
-    subtitle: str,
     icon: Any,
     icon_color: Any,
     text_control: ft.Control,
+    badge_host: ft.Container,
     path_val: list[Path],
     bridge: BackendBridge,
     on_pick: Callable[[], object],
     dark_mode: bool,
 ) -> ft.Control:
+    exists = path_val[0].exists() if hasattr(path_val[0], "exists") else False
+    badge_host.content = status_badge(
+        "Найден" if exists else "Файл не найден",
+        "success" if exists else "warning",
+        dark_mode=dark_mode,
+    )
     return ft.Container(
         content=ft.Row(
             controls=[
@@ -82,14 +90,14 @@ def _build_file_picker_row(
                     content=ft.Icon(icon, color=icon_color, size=16),
                     padding=ft.Padding.all(6),
                     border_radius=6,
-                    bgcolor=ft.Colors.with_opacity(0.1, icon_color),
+                    bgcolor=ft.Colors.with_opacity(0.10, icon_color),
                 ),
                 ft.Column(
                     controls=[
                         ft.Row(
                             controls=[
-                                ft.Text(title, size=13, weight=ft.FontWeight.BOLD),
-                                status_badge(subtitle, "info", dark_mode=dark_mode),
+                                ft.Text(title, size=13, weight=ft.FontWeight.W_600, color=AppTheme.text(dark_mode)),
+                                badge_host,
                             ],
                             spacing=8,
                         ),
@@ -104,24 +112,19 @@ def _build_file_picker_row(
                             icon=ft.Icons.FOLDER_OPEN,
                             icon_size=16,
                             tooltip="Показать в проводнике",
-                            on_click=lambda e: bridge.open_folder(path_val[0]),
+                            on_click=lambda _e: bridge.open_folder(path_val[0]),
                         ),
-                        ft.OutlinedButton(
-                            content="Выбрать",
-                            icon=ft.Icons.FILE_OPEN,
-                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                            on_click=lambda e: on_pick(),
-                        ),
+                        secondary_button("Выбрать", lambda _e: on_pick(), icon=ft.Icons.FILE_OPEN),
                     ],
-                    spacing=4,
+                    spacing=6,
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         ),
         padding=ft.Padding.symmetric(horizontal=12, vertical=8),
         border_radius=6,
-        bgcolor=ft.Colors.with_opacity(0.03, ft.Colors.ON_SURFACE),
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.08, ft.Colors.OUTLINE)),
+        bgcolor=AppTheme.surface_alt(dark_mode) if dark_mode else AppTheme.LIGHT_SURFACE_VARIANT,
+        border=ft.Border.all(1, AppTheme.border(dark_mode)),
     )
 
 
@@ -137,7 +140,7 @@ def _build_suggestion_banner(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Icon(ft.Icons.AUTO_AWESOME, size=15, color=AppTheme.PRIMARY),
+                        ft.Icon(ft.Icons.NEW_RELEASES_OUTLINED, size=15, color=AppTheme.PRIMARY),
                         ft.Text(
                             "Обнаружены свежие отчеты в папке output/",
                             size=12,
@@ -150,7 +153,7 @@ def _build_suggestion_banner(
                 ft.TextButton(
                     "Подставить последние отчеты",
                     icon=ft.Icons.RESTORE,
-                    on_click=lambda e: on_use_latest(),
+                    on_click=lambda _e: on_use_latest(),
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -159,7 +162,7 @@ def _build_suggestion_banner(
         padding=ft.Padding.symmetric(horizontal=12, vertical=4),
         border_radius=6,
         bgcolor=ft.Colors.with_opacity(0.08, AppTheme.PRIMARY),
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.12, AppTheme.PRIMARY)),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.16, AppTheme.PRIMARY)),
     )
 
 
@@ -173,48 +176,38 @@ def _build_date_action_row(
         controls=[
             ft.Row(
                 controls=[
+                    ft.IconButton(
+                        icon=ft.Icons.CHEVRON_LEFT,
+                        tooltip="Предыдущий день (Alt+←)",
+                        icon_size=18,
+                        on_click=lambda _e: state.step_target_date(-1),
+                    ),
                     ft.OutlinedButton(
                         content=f"Дата сверки: {state.target_date.strftime('%d.%m.%Y')}",
                         icon=ft.Icons.CALENDAR_MONTH,
                         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        on_click=lambda e: page.show_dialog(date_picker),
+                        on_click=lambda _e: page.show_dialog(date_picker),
                     ),
-                    ft.TextButton("Сегодня", on_click=lambda e: state.set_today()),
-                    ft.TextButton("Вчера", on_click=lambda e: state.set_yesterday()),
-                    ft.OutlinedButton(
-                        content="Управление синонимами",
-                        icon=ft.Icons.SYNC_ALT,
-                        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=6)),
-                        on_click=lambda e: _open_aliases(state),
+                    ft.IconButton(
+                        icon=ft.Icons.CHEVRON_RIGHT,
+                        tooltip="Следующий день (Alt+→)",
+                        icon_size=18,
+                        on_click=lambda _e: state.step_target_date(1),
                     ),
+                    ft.TextButton("Сегодня", on_click=lambda _e: state.set_today()),
+                    ft.TextButton("Вчера", on_click=lambda _e: state.set_yesterday()),
+                    secondary_button("Синонимы", lambda _e: _open_aliases(state), icon=ft.Icons.SYNC_ALT),
                 ],
                 spacing=6,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                wrap=True,
             ),
-            ft.Button(
-                content=ft.Row(
-                    controls=[
-                        ft.Icon(
-                            ft.Icons.DIFFERENCE if not state.is_busy else ft.Icons.HOURGLASS_EMPTY,
-                            size=16,
-                        ),
-                        ft.Text(
-                            "Запустить сверку" if not state.is_busy else "Сверка...",
-                            weight=ft.FontWeight.BOLD,
-                        ),
-                        hotkey_badge("Ctrl+Enter"),
-                    ],
-                    spacing=6,
-                    tight=True,
-                ),
-                style=ft.ButtonStyle(
-                    color=ft.Colors.WHITE,
-                    bgcolor=AppTheme.PRIMARY,
-                    padding=ft.Padding.symmetric(horizontal=18, vertical=12),
-                    shape=ft.RoundedRectangleBorder(radius=6),
-                ),
+            primary_button(
+                "Запустить сверку" if not state.is_busy else "Сверка...",
+                on_click=lambda _e: on_run(),
+                icon=ft.Icons.DIFFERENCE if not state.is_busy else ft.Icons.HOURGLASS_EMPTY,
+                hotkey="Ctrl+Enter",
                 disabled=state.is_busy,
-                on_click=lambda e: on_run(),
             ),
         ],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -230,18 +223,51 @@ def _build_file_picker_card(
     page: ft.Page,
     sugg_master: Path | None,
     sugg_rsch: Path | None,
+    kpi_host: ft.Container | None = None,
 ) -> ft.Control:
     master_picker, rsch_picker = get_or_create_file_pickers(page, count=2)
     master_text = ft.Text(
-        str(master_path_val[0]), size=12, weight=ft.FontWeight.W_500, no_wrap=True
+        str(master_path_val[0]),
+        size=12,
+        font_family=MONO_FONT,
+        color=AppTheme.text(state.dark_mode),
+        overflow=ft.TextOverflow.ELLIPSIS,
+        max_lines=1,
     )
-    rsch_text = ft.Text(str(rsch_path_val[0]), size=12, weight=ft.FontWeight.W_500, no_wrap=True)
+    rsch_text = ft.Text(
+        str(rsch_path_val[0]),
+        size=12,
+        font_family=MONO_FONT,
+        color=AppTheme.text(state.dark_mode),
+        overflow=ft.TextOverflow.ELLIPSIS,
+        max_lines=1,
+    )
+    master_badge_host = ft.Container()
+    rsch_badge_host = ft.Container()
+
+    def _sync_badges_and_kpis() -> None:
+        for p_val, host in ((master_path_val, master_badge_host), (rsch_path_val, rsch_badge_host)):
+            exists = p_val[0].exists() if hasattr(p_val[0], "exists") else False
+            host.content = status_badge(
+                "Найден" if exists else "Файл не найден",
+                "success" if exists else "warning",
+                dark_mode=state.dark_mode,
+            )
+        if kpi_host is not None:
+            kpi_host.content = build_reconciliation_kpi_strip(
+                master_path_val[0],
+                rsch_path_val[0],
+                state.target_date.strftime("%d.%m.%Y"),
+                dark_mode=state.dark_mode,
+            )
 
     def _set_master_path(p: Path) -> None:
         state.reconciliation_master_path = p
+        _sync_badges_and_kpis()
 
     def _set_rsch_path(p: Path) -> None:
         state.reconciliation_rsch_path = p
+        _sync_badges_and_kpis()
 
     def _use_latest_files() -> None:
         m, r = bridge.get_suggested_reconciliation_files()
@@ -253,6 +279,7 @@ def _build_file_picker_card(
             rsch_path_val[0] = r
             state.reconciliation_rsch_path = r
             rsch_text.value = str(r)
+        _sync_badges_and_kpis()
         page.update()
         state.show_toast("Подставлены последние файлы отчетов из папки output/", "success")
 
@@ -263,15 +290,14 @@ def _build_file_picker_card(
             state.notify()
 
     date_picker = ft.DatePicker(value=state.target_date, on_change=_set_date)
-
     suggestions_row = _build_suggestion_banner(sugg_master, sugg_rsch, _use_latest_files)
 
     master_row = _build_file_picker_row(
         title="Мастер-отчет (Сводный / кураторы)",
-        subtitle="Исходные данные кураторов",
         icon=ft.Icons.TABLE_CHART,
         icon_color=AppTheme.PRIMARY,
         text_control=master_text,
+        badge_host=master_badge_host,
         path_val=master_path_val,
         bridge=bridge,
         on_pick=lambda: page.run_task(
@@ -293,10 +319,10 @@ def _build_file_picker_card(
 
     rsch_row = _build_file_picker_row(
         title="Отчет РСЧ (Банковские выписки)",
-        subtitle="Банк / Расчетные счета",
         icon=ft.Icons.ACCOUNT_BALANCE,
         icon_color=AppTheme.SECONDARY,
         text_control=rsch_text,
+        badge_host=rsch_badge_host,
         path_val=rsch_path_val,
         bridge=bridge,
         on_pick=lambda: page.run_task(
@@ -333,6 +359,7 @@ def _build_file_picker_card(
         title="Параметры сопоставления отчетов",
         icon=cast(str, ft.Icons.DIFFERENCE),
         subtitle="Сравнение сумм, исполнителей и заказчиков между мастер-отчетом и выписками РСЧ",
+        dark_mode=state.dark_mode,
     )
 
 
@@ -372,10 +399,13 @@ def build_reconciliation_view(
     master_path_val = [initial_master]
     rsch_path_val = [initial_rsch]
 
-    kpi_strip = build_reconciliation_kpi_strip(
-        master_path_val[0],
-        rsch_path_val[0],
-        state.target_date.strftime("%d.%m.%Y"),
+    kpi_host = ft.Container(
+        content=build_reconciliation_kpi_strip(
+            master_path_val[0],
+            rsch_path_val[0],
+            state.target_date.strftime("%d.%m.%Y"),
+            dark_mode=state.dark_mode,
+        )
     )
     setup_card = _build_file_picker_card(
         master_path_val,
@@ -385,16 +415,29 @@ def build_reconciliation_view(
         page,
         sugg_master,
         sugg_rsch,
+        kpi_host=kpi_host,
     )
     ref_card = build_reconciliation_ref_card(state.dark_mode)
     results_controls = build_results_section(
         state.reconciliation_results or [],
         state.dark_mode,
         lambda cust: _create_alias_for_item(state, cust),
+        state=state,
+        page=page,
     )
 
     return ft.Column(
-        controls=[kpi_strip, setup_card, ref_card, *results_controls],
+        controls=[
+            page_header(
+                "Сверка отчетов",
+                "Сопоставление мастер-отчета кураторов и банковских выписок РСЧ",
+                dark_mode=state.dark_mode,
+            ),
+            kpi_host,
+            setup_card,
+            ref_card,
+            *results_controls,
+        ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,
         expand=True,
